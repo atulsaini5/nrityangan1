@@ -4,6 +4,8 @@ import { Camera, Download, X, ChevronLeft, ChevronRight } from 'lucide-react';
 export type Archive = {
   photosFile: string;
   galleryIntro: string;
+  showCaptions?: boolean;
+  featureFirstPhoto?: boolean;
 };
 type ProgramArchive = Archive & {
   programPdf: string; programPages: string[]; announcementPdf: string;
@@ -12,7 +14,7 @@ const PHOTO_PAGE_SIZE = 25;
 type Photo = { src: string; thumbnail: string; small: string; width: number; height: number; alt: string };
 
 function Photos({ year, archive }: { year: string; archive: Archive }) {
-  const { photosFile: file, galleryIntro } = archive;
+  const { photosFile: file, galleryIntro, showCaptions = true, featureFirstPhoto } = archive;
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -47,19 +49,21 @@ function Photos({ year, archive }: { year: string; archive: Archive }) {
     <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
       {photos.slice(0, limit).map((photo, index) => (
         <button key={photo.src} onClick={() => setSelected(index)} aria-label={`View ${photo.alt}`}
-          className="group flex flex-col overflow-hidden rounded-xl bg-white text-left shadow-sm focus-visible:ring-2 focus-visible:ring-rose-600 last:[&:nth-child(6n+1)]:col-span-full last:[&:nth-child(6n+1)]:mx-auto last:[&:nth-child(6n+1)]:max-w-screen-sm">
+          className={`group flex flex-col overflow-hidden rounded-xl bg-white text-left shadow-sm focus-visible:ring-2 focus-visible:ring-rose-600 ${
+            featureFirstPhoto && index === 0 ? 'col-span-full mx-auto w-full max-w-screen-sm' : ''
+          }`}>
           <img src={photo.thumbnail} srcSet={`${photo.small} 320w, ${photo.thumbnail} 640w`}
-            sizes="(max-width: 767px) 45vw, 360px" alt={photo.alt} width={photo.width} height={photo.height}
+            sizes={featureFirstPhoto && index === 0 ? "(max-width: 688px) calc(100vw - 48px), 640px" : "(max-width: 767px) 45vw, 360px"} alt={photo.alt} width={photo.width} height={photo.height}
             loading="lazy" decoding="async" className={`w-full transition-transform group-hover:scale-[1.02] ${
               year === '2025' ? 'aspect-[4/3] object-cover' : 'aspect-[3/2] bg-stone-950 object-contain'
             }`}/>
-          <span className="block p-3 text-sm text-slate-600">{photo.alt}</span>
+          {showCaptions && <span className="block p-3 text-sm text-slate-600">{photo.alt}</span>}
         </button>
       ))}
     </div>
     {limit < photos.length && <button className="mt-6 rounded-full bg-rose-700 px-6 py-3 text-white" onClick={() => setLimit(n => n + PHOTO_PAGE_SIZE)}>Load more photos</button>}
     <dialog ref={dialog} onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }} onKeyDown={event => { if (event.key === 'ArrowLeft') { event.preventDefault(); move(-1); } if (event.key === 'ArrowRight') { event.preventDefault(); move(1); } }} aria-label="Recital photo viewer" className="m-auto max-h-[95vh] w-[95vw] max-w-6xl rounded-xl bg-slate-950 p-4 text-white backdrop:bg-black/90">
-      {selected !== null && photos[selected] && <><div className="mb-3 flex items-center justify-between gap-4"><p>{photos[selected].alt}</p><button autoFocus onClick={close} aria-label="Close photo" className="rounded-full p-2 hover:bg-white/20"><X/></button></div><img src={photos[selected].src} alt={photos[selected].alt} width={photos[selected].width} height={photos[selected].height} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"/><div className="mt-4 flex items-center justify-between"><button onClick={() => move(-1)} aria-label="Previous photo" className="p-2"><ChevronLeft/></button><span>{selected + 1} / {photos.length}</span><button onClick={() => move(1)} aria-label="Next photo" className="p-2"><ChevronRight/></button></div></>}
+      {selected !== null && photos[selected] && <><div className="mb-3 flex items-center justify-between gap-4">{showCaptions && <p>{photos[selected].alt}</p>}<button autoFocus onClick={close} aria-label="Close photo" className="ml-auto rounded-full p-2 hover:bg-white/20"><X/></button></div><img src={photos[selected].src} alt={photos[selected].alt} width={photos[selected].width} height={photos[selected].height} className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"/><div className="mt-4 flex items-center justify-between"><button onClick={() => move(-1)} aria-label="Previous photo" className="p-2"><ChevronLeft/></button><span>{selected + 1} / {photos.length}</span><button onClick={() => move(1)} aria-label="Next photo" className="p-2"><ChevronRight/></button></div></>}
     </dialog>
   </section>;
 }

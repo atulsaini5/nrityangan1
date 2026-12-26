@@ -1,5 +1,13 @@
 [
   {
+    "src": "/images/recitals/2026/photo-25.webp",
+    "thumbnail": "/images/recitals/2026/photo-25-640.webp",
+    "small": "/images/recitals/2026/photo-25-320.webp",
+    "width": 1800,
+    "height": 1201,
+    "alt": "Performers gather on stage for a group portrait"
+  },
+  {
     "src": "/images/recitals/2026/photo-01.webp",
     "thumbnail": "/images/recitals/2026/photo-01-640.webp",
     "small": "/images/recitals/2026/photo-01-320.webp",
@@ -190,13 +198,5 @@
     "width": 1800,
     "height": 1201,
     "alt": "Two dancers in blue and lavender turn together"
-  },
-  {
-    "src": "/images/recitals/2026/photo-25.webp",
-    "thumbnail": "/images/recitals/2026/photo-25-640.webp",
-    "small": "/images/recitals/2026/photo-25-320.webp",
-    "width": 1800,
-    "height": 1201,
-    "alt": "Performers gather on stage for a group portrait"
   }
 ]

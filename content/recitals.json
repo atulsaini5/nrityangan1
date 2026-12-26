@@ -8,7 +8,7 @@
     "description": "Kathak Yatra brought dancers, instrumentalists and vocalists together to celebrate 26 years of Nrityangan. Explore the evening in photographs by Snaps by Shelley.",
     "poster": "/images/recitals/kathak-yatra-2026.webp",
     "cropPoster": true,
-    "thumbnail": "/images/recitals/2026/photo-02-640.webp",
+    "thumbnail": "/images/recitals/2026/photo-25-640.webp",
     "venue": "Bellevue Youth Theatre",
     "highlights": [
       "Presentation of four taals",
@@ -23,6 +23,8 @@
     "comingSoon": false,
     "archive": {
       "photosFile": "/recitals/2026-photos.json",
+      "showCaptions": false,
+      "featureFirstPhoto": true,
       "galleryIntro": "Kathak Yatra 2026 · Photography by Snaps by Shelley"
     },
     "promo": {
