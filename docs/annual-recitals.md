@@ -6,7 +6,7 @@ The archive is `/recitals`; each year has a shareable `/recitals/2026` page. Des
 
 ### Interactive audience agendas
 
-The 2026 audience program is `/recitals/2026/agenda`, linked from its recital page even while photos/videos are Coming Soon. The review invitation links directly to the studio's supplied Google review URL. All 21 performances and five time blocks follow `Kathak_Yatra_2026_Recital_Agenda (2).docx`. Performances 1–18 are matched to the numbered first-row columns in the `Classical Performances` tab of `2026 Recital Participants.xlsx`, regardless of header title differences. The unnumbered Tabla and Harmonium column supplies the opening duet. Blank cells are skipped, surrounding whitespace is trimmed, and six exact repeated entries within individual columns are removed. Supplied spellings and musician roles are preserved. The program contains 145 performer entries across 19 populated items; separate Sarangi and Tabla and Vocals rosters remain pending.
+The 2026 audience program is `/recitals/2026/agenda`, linked from its recital page. The review invitation links directly to the studio's supplied Google review URL. All 21 performances and five time blocks follow `Kathak_Yatra_2026_Recital_Agenda (2).docx`. Performances 1–18 are matched to the numbered first-row columns in the `Classical Performances` tab of `2026 Recital Participants.xlsx`, regardless of header title differences. The unnumbered Tabla and Harmonium column supplies the opening duet. Blank cells are skipped, surrounding whitespace is trimmed, and six exact repeated entries within individual columns are removed. Supplied spellings and musician roles are preserved. The program contains 145 performer entries across 19 populated items; separate Sarangi and Tabla and Vocals rosters remain pending.
 
 Each performance is a keyboard-accessible disclosure with an empty-state message when names have not been supplied. To update a roster, edit its `participants` array in `content/agendas/2026.json`, for example `"participants": ["Name One", "Name Two"]`. Names render as plain text. Keep item IDs stable when reordering or renumbering performances and include only names intended for the public program. Commit and redeploy; the audience URL and printed QR code stay unchanged.
 
@@ -29,17 +29,21 @@ Deployment recovery: restore Vercel deployment `6wHWad4C7fzbrNG6NEVDkzCxnUNn` (c
 - Performance JSON loads only when its tab is opened. Search matches artists and titles. Initially only 12 cards are rendered; Load more adds 12. Thumbnails lazy-load; there are no YouTube iframes before interaction and at most one active player. Switching tabs or search stops playback. Every card includes a direct YouTube link.
 - Media errors have retry controls; missing content has honest empty states. No fake performers, photos or video links were seeded.
 
-## Content pending
+## Published archives
 
 ### 2025 archive
 
 The 2025 page uses the supplied `2025 Recital` folder: nine photographs, the announcement PNG/PDF, and the two program spreads from the ZIP. The program confirms September 21, 2025, 5–9 PM, Bellevue Youth Theatre. Program milestones and guest artists are transcribed from the provided spreads; the full spreads and generated PDF preserve the complete performer list. No individual artist video links were supplied.
 
-Photos have EXIF orientation applied, metadata removed, 320/640px WebP thumbnails and a maximum 1800px full view. The gallery fetches only its manifest initially, lazy-loads responsive thumbnails, renders up to 24 at a time and requests full images only when opening the keyboard-accessible native dialog. Program images load only when that section is selected. Assets are local static files; there are no new Storage writes or schema changes.
+Photos have EXIF orientation applied, metadata removed, 320/640px WebP thumbnails and a maximum 1800px full view. The gallery fetches only its manifest initially, lazy-loads responsive thumbnails, renders up to 25 at a time and requests full images only when opening the keyboard-accessible native dialog. Program images load only when that section is selected. Assets are local static files; there are no new Storage writes or schema changes.
 
-The user confirmed that the promo in this folder belongs to **2026**, matching the September 27 date printed in the video. It appears on the 2026 page alongside its Coming Soon photo/performance areas. The 27.75-second H.264/AAC video was compressed from 25.4 MB to 13.6 MB, resized to 1280px and made fast-start; no video element or MP4 request exists before pressing Play. The promo is not placed on the 2025 page.
+### 2026 archive
 
-The user confirmed Sunday, September 27, 2026. The page displays that date and uses only the upper poster artwork so the old printed date is not shown. The archive, gallery and performances show Coming Soon. Artist URLs and photo album names are pending. Set `comingSoon` to false when the year is ready to publish its media; until then no media lists or players are loaded.
+The 25 selected photographs by Snaps by Shelley use the same local gallery and viewer as 2025. The manifest is `public/recitals/2026-photos.json`. Each photo has 320px and 640px thumbnails and a full view up to 1800px. The gallery appears before the promo. The interactive agenda replaces the need for a printed program tab.
+
+The user confirmed that the promo in this folder belongs to **2026**, matching the September 27 date printed in the video. It appears on the 2026 page below the gallery. The 27.75-second H.264/AAC video was compressed from 25.4 MB to 13.6 MB, resized to 1280px and made fast-start; no video element or MP4 request exists before pressing Play. The promo is not placed on the 2025 page.
+
+The user confirmed Sunday, September 27, 2026. The page displays that date and uses only the upper poster artwork so the old printed date is not shown. Keep `cropPoster` enabled independently of `comingSoon` so the incorrect date stays hidden.
 
 ## Rollout / recovery
 
