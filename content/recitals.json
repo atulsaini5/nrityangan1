@@ -5,9 +5,10 @@
     "time": "4:30–9:00 pm",
     "title": "Kathak Yatra",
     "subtitle": "A night of celebration",
-    "description": "An enchanting showcase of Kathak dance, instruments, and vocals celebrating 26 years of dedication, learning, and performance.",
+    "description": "Kathak Yatra brought dancers, instrumentalists and vocalists together to celebrate 26 years of Nrityangan. Explore the evening in photographs by Snaps by Shelley.",
     "poster": "/images/recitals/kathak-yatra-2026.webp",
-    "thumbnail": "/images/recitals/kathak-yatra-2026-small.webp",
+    "cropPoster": true,
+    "thumbnail": "/images/recitals/2026/photo-02-640.webp",
     "venue": "Bellevue Youth Theatre",
     "highlights": [
       "Presentation of four taals",
@@ -19,7 +20,11 @@
     "performancesFile": "/recitals/2026-performances.json",
     "date": "2026-09-27",
     "dateLabel": "Sunday, September 27, 2026",
-    "comingSoon": true,
+    "comingSoon": false,
+    "archive": {
+      "photosFile": "/recitals/2026-photos.json",
+      "galleryIntro": "Kathak Yatra 2026 · Photography by Snaps by Shelley"
+    },
     "promo": {
       "src": "/recitals/2026/promo-sep27.mp4",
       "poster": "/images/recitals/2026-promo-poster.webp"
@@ -47,6 +52,7 @@
     "time": "5:00–9:00 PM",
     "archive": {
       "photosFile": "/recitals/2025-photos.json",
+      "galleryIntro": "On stage and behind the scenes at our 2025 celebration.",
       "programPdf": "/recitals/2025/program.pdf",
       "programPages": [
         "/images/recitals/2025/program-1.webp",

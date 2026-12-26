@@ -28,12 +28,33 @@ test('every published recital has unique year, existing assets and valid artist 
       for (const asset of [row.promo.src, row.promo.poster]) assert.ok(readFileSync(new URL(`../public${asset}`, import.meta.url)).length);
     }
     if (row.archive) {
-      for (const asset of [row.archive.programPdf, row.archive.announcementPdf, ...row.archive.programPages]) assert.ok(readFileSync(new URL(`../public${asset}`, import.meta.url)).length);
+      if (row.archive.programPages) {
+        for (const asset of [row.archive.programPdf, row.archive.announcementPdf, ...row.archive.programPages]) {
+          assert.ok(readFileSync(new URL(`../public${asset}`, import.meta.url)).length);
+        }
+      }
+      assert.ok(row.archive.galleryIntro);
       const photos = JSON.parse(readFileSync(new URL(`../public${row.archive.photosFile}`, import.meta.url)));
       for (const photo of photos) {
         assert.ok(photo.alt && photo.width > 0 && photo.height > 0);
         for (const asset of [photo.src, photo.thumbnail, photo.small]) assert.ok(readFileSync(new URL(`../public${asset}`, import.meta.url)).length);
       }
     }
+  }
+});
+
+test('Kathak Yatra publishes 25 distinct photographs and retains its agenda', () => {
+  const rows = JSON.parse(readFileSync(new URL('../content/recitals.json', import.meta.url)));
+  const recital = rows.find(row => row.year === '2026');
+  assert.equal(recital.comingSoon, false);
+  assert.equal(recital.agenda, true);
+  assert.equal(recital.cropPoster, true);
+  assert.match(recital.archive.galleryIntro, /Snaps by Shelley/);
+  const photos = JSON.parse(readFileSync(new URL(`../public${recital.archive.photosFile}`, import.meta.url)));
+  assert.equal(photos.length, 25);
+  assert.equal(new Set(photos.map(photo => photo.src)).size, photos.length);
+  for (const photo of photos) {
+    assert.ok(photo.src.startsWith('/images/recitals/2026/'));
+    assert.ok(Math.max(photo.width, photo.height) <= 1800);
   }
 });
