@@ -52,6 +52,10 @@ test('Kathak Yatra publishes 25 distinct photographs and retains its agenda', ()
   assert.match(recital.archive.galleryIntro, /Snaps by Shelley/);
   const photos = JSON.parse(readFileSync(new URL(`../public${recital.archive.photosFile}`, import.meta.url)));
   assert.equal(photos.length, 25);
+  assert.equal(recital.archive.showCaptions, false);
+  assert.equal(recital.archive.featureFirstPhoto, true);
+  assert.match(photos[0].alt, /group portrait/i);
+  assert.equal(recital.thumbnail, photos[0].thumbnail);
   assert.equal(new Set(photos.map(photo => photo.src)).size, photos.length);
   for (const photo of photos) {
     assert.ok(photo.src.startsWith('/images/recitals/2026/'));

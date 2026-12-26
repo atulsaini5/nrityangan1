@@ -90,6 +90,11 @@ export default function Blog({
           </a>
         </main>
       );
+    // Keep an author's full opening byline in the header without repeating their name.
+    const opening = post.content.match(/^\*By ([^*\r\n]+)\*\r?\n\s*\r?\n/);
+    const byline = opening && (opening[1] === post.author || opening[1].startsWith(post.author + ","))
+      ? opening : null;
+    const body = byline ? post.content.slice(byline[0].length) : post.content;
     return (
       <main className="bg-[#fffaf6] pb-20">
         <article className="max-w-4xl mx-auto px-6 pt-10">
@@ -109,7 +114,9 @@ export default function Blog({
             {post.excerpt}
           </p>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-500 my-7">
-            <span className="font-semibold text-slate-800">{post.author}</span>
+            <span className="font-semibold text-slate-800">
+              {byline ? <em>By {byline[1]}</em> : post.author}
+            </span>
             <span>
               {Math.max(1, Math.ceil(post.content.split(/\s+/).length / 200))}{" "}
               min read
@@ -123,7 +130,7 @@ export default function Blog({
             className="w-full max-h-[640px] object-contain rounded-2xl bg-rose-50 mb-12"
           />
           <div className="max-w-2xl mx-auto">
-            <BlogContent content={post.content} />
+            <BlogContent content={body} />
             <div className="border-t border-rose-200 mt-12 pt-8">
               <p className="font-serif text-2xl mb-3">
                 Every journey begins with a step.
