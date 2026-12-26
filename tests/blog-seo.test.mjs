@@ -86,6 +86,17 @@ test("built renderer serves full escaped article, canonical and valid structured
   assert.match(r.body, /og:image/);
   assert.doesNotMatch(r.body, /<time\b/);
 });
+test("a signed journal entry shows its full byline once and keeps the author's name in metadata", () => {
+  const byline = "By Chandrayee Bhattacharyya, Founder, Nrityangan Kathak Academy";
+  const content = `*${byline}*\n\nEvery January, we make promises to ourselves.\n\n*With love,*\n*Chandrayee*`;
+  const html = renderBlog(template, [{ ...post, content }], post.slug, 0, false);
+  const article = html.split("<article")[1].split("</article>")[0];
+  assert.ok(article.includes(`<em>${byline}</em>`));
+  assert.equal(article.split(post.author).length, 2);
+  assert.match(article, /<p>Every January/);
+  assert.match(article, /<em>With love,<\/em>\s*<em>Chandrayee<\/em>/);
+  assert.ok(html.includes(`<meta name="author" content="${post.author}">`));
+});
 test("pagination is crawlable, canonical and empty pages return 404", async () => {
   const r = await request("/blog?page=2", { posts: [post], hasMore: true });
   assert.match(r.body, /href="\/blog\?page=3"/);

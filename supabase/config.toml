@@ -9,3 +9,17 @@ verify_jwt = false
 
 [functions.blog]
 verify_jwt = false
+
+[functions.agenda-correction]
+verify_jwt = true
+
+[functions.students]
+verify_jwt = false
+
+# Public enrollment submission and token-authorized withdrawals; no private read API.
+[functions.enrollment]
+verify_jwt = false
+
+# Admin key or single-use invitation token authorizes every guest action.
+[functions.guest-artists]
+verify_jwt = false
