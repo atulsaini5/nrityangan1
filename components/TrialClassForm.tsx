@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Loader2, X } from 'lucide-react';
 import {useSchedule} from '../lib/useSchedule';
+import { TuitionOffer } from './TrialOffer';
 
 interface TrialClassFormProps {
   isOpen?: boolean;
@@ -127,10 +128,10 @@ const TrialClassForm: React.FC<TrialClassFormProps> = ({ isOpen = true, onClose 
           <X size={22} />
         </button>}
 
-        <div className="bg-gradient-to-r from-rose-600 to-rose-500 px-6 py-8 text-white sm:px-10">
-          <p className="mb-2 text-sm font-semibold uppercase tracking-[0.2em] text-rose-100">Your first step</p>
-          <h2 id="trial-form-title" className="font-serif text-3xl font-bold">Book a Trial Class</h2>
-          <p className="mt-2 text-rose-50">Tell us what you are interested in and we will contact you to confirm a class.</p>
+        <div className="bg-gradient-to-r from-rose-800 to-rose-700 px-6 py-6 text-white sm:px-10">
+          <h2 id="trial-form-title" className="text-balance font-serif text-2xl font-bold sm:text-3xl">Request a free trial class</h2>
+          {isModal && <p className="mt-2 text-amber-100"><TuitionOffer /></p>}
+          <p className="mt-2 text-rose-50">Choose a class and location. We’ll contact you to confirm a time.</p>
         </div>
 
         {status === 'success' ? (
@@ -191,7 +192,7 @@ const TrialClassForm: React.FC<TrialClassFormProps> = ({ isOpen = true, onClose 
 
             <button type="submit" disabled={status === 'submitting'} className="inline-flex items-center justify-center gap-2 rounded-full bg-rose-600 px-8 py-3 font-semibold text-white shadow-lg hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60 sm:col-span-2">
               {status === 'submitting' && <Loader2 className="animate-spin" size={18} />}
-              {status === 'submitting' ? 'Sending request...' : 'Request My Trial Class'}
+              {status === 'submitting' ? 'Sending request...' : 'Request My Free Trial Class'}
             </button>
             <p className="text-center text-xs text-slate-500 sm:col-span-2">We will only use your information to arrange your trial class.</p>
           </form>

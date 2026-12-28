@@ -1,13 +1,14 @@
 import React from 'react';
 import { MapPin, Star, Users, Sparkles, Music, Award, Footprints } from 'lucide-react';
 import { nrityanganImage } from '../lib/storage';
+import { TuitionOffer } from '../components/TrialOffer';
 
 const Home: React.FC = () => {
   return (
     <>
     <div className="flex flex-col gap-0">
       {/* Hero Section */}
-      <div className="relative h-[80vh] w-full overflow-hidden">
+      <div className="relative flex min-h-[80vh] w-full overflow-hidden">
         <div className="absolute inset-0">
           <img 
             src={nrityanganImage('stageold.avif')} 
@@ -19,9 +20,9 @@ const Home: React.FC = () => {
             decoding="async"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-slate-900/90 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 to-slate-950/55 lg:via-slate-950/60 lg:to-transparent" />
         </div>
-        <div className="relative h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center">
+        <div className="relative w-full max-w-7xl mx-auto px-4 pt-12 pb-28 sm:px-6 lg:px-8 flex items-center">
           <div className="max-w-2xl text-white">
             <h1 className="font-serif text-5xl md:text-7xl font-bold leading-tight mb-6 animate-in slide-in-from-left duration-700">
               Grace in Motion.<br />
@@ -30,9 +31,10 @@ const Home: React.FC = () => {
             <p className="text-lg md:text-xl text-slate-200 mb-8 font-light max-w-lg leading-relaxed animate-in slide-in-from-left duration-700 delay-150">
               Experience the ancient art of Kathak. Nrityangan Kathak Studio preserves tradition while inspiring the next generation of artists.
             </p>
+            <p className="mb-4 text-balance text-amber-100"><TuitionOffer /></p>
             <div className="flex gap-4 animate-in slide-in-from-left duration-700 delay-300">
               <a href="/trial-class" className="bg-rose-600 hover:bg-rose-700 text-white px-8 py-3 rounded-full font-medium transition-all transform hover:scale-105 shadow-lg inline-flex items-center justify-center">
-                Book a Trial Class
+                Book a Free Trial Class
               </a>
             </div>
           </div>

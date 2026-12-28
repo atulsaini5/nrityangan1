@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, CheckCircle2, Clock, MapPin, Sparkles, Users } from 'lucide-react';
 import TrialClassForm from '../components/TrialClassForm';
+import { TuitionOffer } from '../components/TrialOffer';
 import {useSchedule} from '../lib/useSchedule';
 import {ClassSession,Location} from '../types';
 import { nrityanganImage } from '../lib/storage';
@@ -68,13 +69,13 @@ const getRelevantClasses = (CLASSES:ClassSession[],locations:Location[],kind: Ex
 
 const TrialPage = () => (
   <div className="bg-rose-50/50">
-    <section className="bg-slate-900 px-4 py-16 text-center text-white sm:py-20">
-      <p className="text-sm font-semibold uppercase tracking-[0.22em] text-rose-300">Meet the studio</p>
-      <h1 className="mx-auto mt-3 max-w-3xl font-serif text-4xl font-bold sm:text-6xl">Book a Kathak Trial Class</h1>
-      <p className="mx-auto mt-5 max-w-2xl text-lg leading-relaxed text-slate-300">Choose the class and location that interest you. We will contact you to confirm the best available session.</p>
+    <section className="bg-slate-900 px-4 py-9 text-center text-white sm:py-14">
+      <p className="text-xs font-semibold uppercase tracking-[0.22em] text-rose-300">Bellevue &amp; Redmond</p>
+      <h1 className="mt-3 text-balance font-serif text-4xl font-bold sm:text-6xl">Free Kathak trial class</h1>
+      <p className="mt-4 text-balance text-lg text-slate-100 sm:text-xl [&_strong]:text-amber-200"><TuitionOffer /></p>
     </section>
-    <section className="mx-auto grid max-w-6xl gap-10 px-4 py-14 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
-      <div>
+    <section className="mx-auto grid max-w-6xl gap-10 px-4 py-7 sm:py-12 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
+      <div className="max-lg:order-last">
         <h2 className="font-serif text-3xl font-bold text-slate-900">Your first step into Kathak</h2>
         <p className="mt-4 leading-relaxed text-slate-600">Nrityangan welcomes students from age 5 through adulthood, from complete beginners to experienced dancers.</p>
         <ul className="mt-7 space-y-4 text-slate-700">
@@ -94,10 +95,11 @@ const TrialThankYouPage = () => (
     <div className="mx-auto w-full max-w-2xl rounded-3xl bg-white px-6 py-14 text-center shadow-xl ring-1 ring-slate-200 sm:px-12">
       <CheckCircle2 className="mx-auto text-emerald-500" size={64} />
       <p className="mt-6 text-sm font-semibold uppercase tracking-[0.2em] text-rose-600">Request received</p>
-      <h1 className="mt-3 font-serif text-4xl font-bold text-slate-900">Thank you for booking a trial class</h1>
+      <h1 className="mt-3 font-serif text-4xl font-bold text-slate-900">Thank you for requesting a free trial class</h1>
       <p className="mx-auto mt-5 max-w-lg leading-relaxed text-slate-600">
         Our team has been notified and will contact you to confirm the best available class and location.
       </p>
+      <p className="mt-4 text-rose-900"><TuitionOffer /></p>
       <a href="/" className="mt-8 inline-flex items-center gap-2 rounded-full bg-rose-600 px-7 py-3.5 font-semibold text-white hover:bg-rose-700">
         Return to Nrityangan <ArrowRight size={18} />
       </a>
@@ -120,7 +122,8 @@ const LocationIntentPage: React.FC<{ kind: Exclude<LandingPageKind, 'trial' | 't
           <p className="text-sm font-semibold uppercase tracking-[0.22em] text-rose-300">{page.eyebrow}</p>
           <h1 className="mt-4 max-w-3xl font-serif text-4xl font-bold leading-tight sm:text-6xl">{page.title}</h1>
           <p className="mt-6 max-w-2xl text-lg leading-relaxed text-slate-200 sm:text-xl">{page.intro}</p>
-          <a href="/trial-class" className="mt-8 inline-flex items-center gap-2 rounded-full bg-rose-600 px-7 py-3.5 font-semibold text-white shadow-lg transition hover:bg-rose-700">Book a trial class <ArrowRight size={18} /></a>
+          <p className="mt-6 text-amber-100"><TuitionOffer /></p>
+          <a href="/trial-class" className="mt-4 inline-flex items-center gap-2 rounded-full bg-rose-600 px-7 py-3.5 font-semibold text-white shadow-lg transition hover:bg-rose-700">Book a free trial class <ArrowRight size={18} /></a>
         </div>
       </section>
 
@@ -161,7 +164,7 @@ const LocationIntentPage: React.FC<{ kind: Exclude<LandingPageKind, 'trial' | 't
       <section className="bg-slate-900 px-4 py-14 text-center text-white">
         <h2 className="font-serif text-3xl font-bold">Ready to experience a class?</h2>
         <p className="mx-auto mt-3 max-w-xl text-slate-300">Tell us your age, preferred class, and location. We will help identify the best session.</p>
-        <a href="/trial-class" className="mt-7 inline-flex items-center gap-2 rounded-full bg-rose-600 px-7 py-3.5 font-semibold hover:bg-rose-700">Request a trial class <ArrowRight size={18} /></a>
+        <a href="/trial-class" className="mt-7 inline-flex items-center gap-2 rounded-full bg-rose-600 px-7 py-3.5 font-semibold hover:bg-rose-700">Request a free trial class <ArrowRight size={18} /></a>
       </section>
 
       <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">

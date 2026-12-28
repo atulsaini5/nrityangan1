@@ -3,6 +3,7 @@ import { ArrowRight, CalendarDays, Check, ChevronDown, MapPin } from 'lucide-rea
 import type { ClassSession, Location } from '../types';
 import { CLASS_CATEGORIES } from '../constants';
 import { useSchedule } from '../lib/useSchedule';
+import { TrialOfferLink } from '../components/TrialOffer';
 import {
   ALL_FILTERS, ClassFilters, WEEKDAYS, displayAge, displayClassTitle, displayLevel,
   filterClasses, formatClassTime, groupClasses, sortSessions,
@@ -99,7 +100,9 @@ export default function ClassesPage() {
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-rose-800">Classes</p>
           <h1 className="mt-2 font-serif text-3xl font-bold leading-tight text-slate-900 sm:text-4xl">Find the right Kathak class</h1>
-          <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">Classes for children, teens and adults,<br className="hidden sm:block" /> from beginner through advanced levels.</p></div>
+          <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">Classes for children, teens and adults, from beginner through advanced levels.</p>
+          <TrialOfferLink />
+        </div>
         <img src="/images/stage-hero-20260905.avif" alt="Nrityangan Kathak dancers performing together on stage" width={1600} height={657}
           className="hidden h-36 w-72 rounded-lg object-cover lg:block" />
       </div>

@@ -16,9 +16,12 @@ const RecitalAgenda = lazy(() => import('./pages/RecitalAgenda'));
 // Custom Hook for Hash-based routing
 const useHashLocation = () => {
   const indexedPaths = ['/guest-invitation', '/enroll', '/enrollment-privacy', '/communication-terms', '/communication-preferences', '/admin', '/kids-kathak-bellevue', '/kathak-classes-redmond', '/adult-kathak-bellevue', '/trial-class', '/trial-class/thank-you'];
-  const getLocation = () => (indexedPaths.includes(window.location.pathname) || /^\/(?:blog|recitals)(?:\/|$)/.test(window.location.pathname))
-    ? window.location.pathname
-    : window.location.hash.replace(/^#/, '') || '/';
+  const getLocation = () => {
+    const path = window.location.pathname.replace(/\/$/, '');
+    if (indexedPaths.includes(path)) return path;
+    if (/^\/(?:blog|recitals)(?:\/|$)/.test(path)) return window.location.pathname;
+    return window.location.hash.replace(/^#/, '') || '/';
+  };
   const [loc, setLoc] = useState(getLocation);
   useEffect(() => {
     const handler = () => setLoc(getLocation());

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {useSchedule} from '../lib/useSchedule';
+import { TrialOfferLink } from '../components/TrialOffer';
 import { ADULT_ATTESTATION, CONSENT_VERSION, EMAIL_CONSENT, SMS_CONSENT, EnrollmentInput, validateEnrollment } from '../lib/enrollmentModel';
 const endpoint=(import.meta.env.VITE_SUPABASE_URL||'').replace(/\/$/,'')+'/functions/v1/enrollment';
 const input='mt-2 w-full rounded-xl border border-stone-300 bg-white px-4 py-3';
@@ -14,6 +15,7 @@ export default function Enrollment(){
  const preferences=`${window.location.origin}/communication-preferences#${form.preference_token}`;
  return <main className="bg-[#faf7f2] px-4 py-10 sm:py-16"><div className="mx-auto max-w-2xl">
   <p className="text-sm font-semibold uppercase tracking-widest text-rose-800">Nrityangan Kathak Studio</p><h1 className="mt-3 font-serif text-4xl text-stone-900">Student enrollment</h1>
+  {!complete && <TrialOfferLink />}
   {complete?<section role="status" className="mt-8 rounded-2xl border bg-white p-6"><h2 className="font-serif text-2xl">Thank you — your enrollment was received.</h2><p className="mt-3">The studio will review your details and confirm your class placement. Submission does not reserve a place.</p><p className="mt-4">Save this private link to withdraw your messaging consent at any time. Anyone with the link can use it, so keep it private.</p><a href={preferences} className="mt-4 block break-all font-semibold text-rose-800 underline">{preferences}</a><p className="mt-4 text-sm text-stone-600">You can also call (425) 785-5217 for changes or help.</p><a href="/enroll" className="mt-5 inline-block text-rose-800 underline">Enroll another student</a></section>:
   <form onSubmit={submit} className="mt-7 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-8"><p className="mb-6 text-stone-600">An adult student or parent/legal guardian should complete one form per student. Contact details are private and are used to manage enrollment and your selected communications.</p>
    <fieldset disabled={busy} className="space-y-5">
