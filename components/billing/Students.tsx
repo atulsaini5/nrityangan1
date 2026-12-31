@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import PaymentYear from './PaymentYear';
 import { BillingContacts } from './Payers';
+import { StudentHousehold } from './Households';
 import { cents, dollars } from '../../lib/billing';
 import { Allocations, lines, name, useForm, useLedger } from './Workspace';
 
@@ -15,34 +16,49 @@ export function Editor({ student, payers }: { student: string; payers: boolean }
   return (
     <section>
       <h2>{name(s, student)}</h2>
+      <p>
+        Household · <strong>{p?.household || 'Not assigned'}</strong>
+      </p>
       <div className="bar">
-        {['Profile', 'Billing contacts & payers', 'Household aliases', 'Other charge', 'History'].map((v) => (
-          <button
-            aria-pressed={v === mode}
-            key={v}
-            onClick={() => {
-              if (mode !== v && discard()) select(v);
-            }}
-          >
-            {v}
-          </button>
-        ))}
+        {['Profile', 'Household', 'Billing contacts & payers', 'Household aliases', 'Other charge', 'History'].map(
+          (v) => (
+            <button
+              aria-pressed={v === mode}
+              key={v}
+              onClick={() => {
+                if (mode !== v && discard()) select(v);
+              }}
+            >
+              {v}
+            </button>
+          ),
+        )}
       </div>
       {mode === 'Profile' && (
         <form
-          {...form('profile', (f) => ({
-            student,
-            household: f.household,
-            starts: f.starts,
-            ends: f.ends,
-            pauses: lines(f.pauses),
-            holds: lines(f.holds),
-            enabled: !!f.enabled,
-            notes: f.notes,
-            ...(f.effective || (f.starts && f.rate) || f.discount
-              ? { effective: f.effective || f.starts, rate: cents(f.rate), discount: cents(f.discount || '0') }
-              : {}),
-          }))}
+          {...form('profile', (f) => {
+            if (
+              p?.household &&
+              f.household.trim() !== p.household &&
+              !window.confirm(
+                'Leave ' + p.household + '? Earlier payments and credits stay with their original household.',
+              )
+            )
+              throw Error('Profile changes have not been saved.');
+            return {
+              student,
+              household: f.household,
+              starts: f.starts,
+              ends: f.ends,
+              pauses: lines(f.pauses),
+              holds: lines(f.holds),
+              enabled: !!f.enabled,
+              notes: f.notes,
+              ...(f.effective || (f.starts && f.rate) || f.discount
+                ? { effective: f.effective || f.starts, rate: cents(f.rate), discount: cents(f.discount || '0') }
+                : {}),
+            };
+          })}
         >
           <label>
             <input
@@ -63,7 +79,13 @@ export function Editor({ student, payers }: { student: string; payers: boolean }
           <div className="fields">
             <label>
               Household · choose or create
-              <input list="households" name="household" required defaultValue={p?.household || name(s, student)} />
+              <input
+                list="households"
+                name="household"
+                maxLength={120}
+                placeholder="Optional"
+                defaultValue={p?.household || ''}
+              />
             </label>
             <datalist id="households">
               {s.households.map((h) => (
@@ -126,6 +148,7 @@ export function Editor({ student, payers }: { student: string; payers: boolean }
         </form>
       )}
       {mode === 'Billing contacts & payers' && <BillingContacts student={student} />}
+      {mode === 'Household' && <StudentHousehold student={student} />}
       {mode === 'Household aliases' &&
         (h ? (
           <form
@@ -145,7 +168,7 @@ export function Editor({ student, payers }: { student: string; payers: boolean }
             <button className="primary">Save payer list</button>
           </form>
         ) : (
-          <p>Save a household on the profile first.</p>
+          <p>Select Household to join or create a family first.</p>
         ))}
       {mode === 'Other charge' && (
         <form

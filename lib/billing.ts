@@ -100,6 +100,7 @@ export type State = {
     household: string;
     enabled: boolean;
     inferred?: boolean;
+    membership_only?: boolean;
     starts: string | null;
     ends: string | null;
     pauses: string[];
@@ -315,7 +316,7 @@ export function report(s: State) {
     const c = tuition.find((x) => x.student === student.id);
     const amount = c ? c.rate - c.discount : 0,
       allocated = c ? paid(c) : 0;
-    const householdCredit = profile
+    const householdCredit = profile?.household
       ? s.receipts.reduce((v, r) => v + (r.household === profile.household ? available(r) : 0), 0)
       : 0;
     const status = !c
@@ -507,7 +508,7 @@ export function monthlyStudents(s: State, r = report(s)) {
           ? 'Review'
           : quote
             ? 'Ready to post'
-            : p && !p.enabled
+            : p && !p.enabled && !p.membership_only
               ? 'Disabled'
               : outside
                 ? 'Outside term'

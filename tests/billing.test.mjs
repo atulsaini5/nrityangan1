@@ -190,6 +190,9 @@ test('admin authorization precedes all data access, including preview and export
     'link_payer',
     'unlink_payer',
     'map_payer',
+    'household_directory',
+    'save_household',
+    'assign_household',
   ])
     for (const key of ['', 'ordinary']) {
       const res = await handler(request({ action, month: '2026-01' }, key));
@@ -233,6 +236,7 @@ test('monthly import is atomic, links first payments and applies three sources a
     ).rows;
     await db.exec(await fs.readFile('supabase/migrations/20261231000000_billing_reconciliation.sql', 'utf8'));
     await db.exec(await fs.readFile('supabase/migrations/20261231220000_billing_monthly_import.sql', 'utf8'));
+    await db.exec(await fs.readFile('supabase/migrations/20261231223000_billing_households.sql', 'utf8'));
     const [{ id: newbie }] = (await db.query("insert into students(display_name) values ('New') returning id"))
       .rows;
     for (const role of ['anon', 'authenticated']) {
@@ -333,6 +337,116 @@ test('monthly import is atomic, links first payments and applies three sources a
     assert.equal(s.charges.filter((x) => x.student === newbie).length, 0);
     await save('generate', { quote: s.quote });
     assert.equal(s.charges.find((x) => x.student === newbie).rate, 15000);
+  } finally {
+    await db.close();
+  }
+});
+test('household changes preserve tuition, first payments, siblings and ledger history', async () => {
+  const { db, client, guest } = await createGuestRuntime();
+  try {
+    const [{ id: a }, { id: b }, { id: c }] = (
+      await db.query("insert into students(display_name) values('First'),('Second'),('Third') returning id")
+    ).rows;
+    for (const file of ['20261231000000_billing_reconciliation', '20261231220000_billing_monthly_import'])
+      await db.exec(await fs.readFile('supabase/migrations/' + file + '.sql', 'utf8'));
+    const handler = createBillingHandler({
+      client: () => client,
+      adminKey: () => 'synthetic',
+      allowedOrigins: [],
+    });
+    let s;
+    const call = (action, p = {}) => handler(request({ month: '2026-05', version: s?.version, action, ...p }));
+    const save = async (action, p) => {
+      const res = await call(action, p),
+        v = await res.json();
+      assert.equal(res.status, 200, action + ' ' + v.error);
+      s = v;
+    };
+    const profile = (id) => s.profiles.find((p) => p.student === id);
+    const payment = (student, received) =>
+      save('manual', { student, account: 'Cash', payer: 'Parent', received, gross: 12500, fee: 0 });
+    await save('state');
+    await save('profile', {
+      student: a,
+      household: 'Original',
+      starts: '2026-01',
+      enabled: true,
+      rate: 12500,
+      discount: 500,
+      effective: '2026-01',
+      pauses: ['2026-03'],
+      holds: ['2026-06'],
+      notes: 'Preserve',
+    });
+    await save('generate', { quote: s.quote });
+    await payment(a, '2026-05-01');
+    await payment(b, '2026-04-01');
+    const prior = s;
+    await db.exec(await fs.readFile('supabase/migrations/20261231223000_billing_households.sql', 'utf8'));
+    for (const role of ['anon', 'authenticated']) {
+      await db.exec('set role ' + role);
+      for (const query of [
+        "select billing_post('{}')",
+        'select billing_student_household(null)',
+        "select billing_state('2026-05')",
+      ])
+        await assert.rejects(db.query(query), /permission denied/);
+      await db.exec('reset role');
+    }
+    await db.exec('set role service_role');
+    await save('state');
+    const family = {
+      household: 'Example Family',
+      create: true,
+      members: [a, b],
+      moves: [a],
+      aliases: [' Parent ', 'Parent'],
+    };
+    for (const invalid of [{ household: '  ' }, { members: [a, guest] }, { moves: [] }]) {
+      assert.equal((await call('save_household', { ...family, ...invalid })).status, 400);
+    }
+    await save('save_household', family);
+    assert.deepEqual(s.households.find((h) => h.household === family.household).aliases, ['Parent']);
+    assert.equal((await call('save_household', { ...family, household: 'example   FAMILY' })).status, 400);
+    assert.equal((await call('save_household', { ...family, create: false, version: prior.version })).status, 409);
+    assert.deepEqual(await (await call('household_directory', { student: a })).json(), {
+      current: family.household,
+    });
+    assert.equal(profile(b).starts, '2026-04');
+    assert.deepEqual(s.quote, prior.quote);
+    assert.deepEqual(s.receipts, prior.receipts);
+    const join = { student: c, household: family.household, create: false, moves: [] };
+    await save('assign_household', join);
+    assert.equal(profile(c).enabled, false);
+    assert.deepEqual(s.quote, prior.quote);
+    await payment(c, '2026-03-01');
+    assert.equal(profile(c).starts, '2026-03');
+    assert.equal(s.quote.find((q) => q.student === c).rate, 12500);
+    const receipts = s.receipts;
+    await save('assign_household', { ...join, create: true, household: 'Another', moves: [c] });
+    assert.equal(profile(c).household, 'Another');
+    assert.equal(profile(a).household, family.household);
+    await save('save_household', { ...family, create: false, members: [b], moves: [], aliases: [] });
+    assert.deepEqual(profile(a), {
+      ...prior.profiles.find((p) => p.student === a),
+      household: '',
+      membership_only: false,
+    });
+    assert.equal(profile(b).household, family.household);
+    assert.deepEqual(s.rates, prior.rates);
+    assert.deepEqual(s.charges, prior.charges);
+    await save('assign_household', { ...join, household: '', moves: [c] });
+    assert.equal(profile(c).household, '');
+    assert.equal(profile(c).starts, '2026-03');
+    assert.deepEqual(s.receipts, receipts);
+    await save('profile', { student: c, household: '', enabled: false, pauses: [], holds: [] });
+    await save('assign_household', join);
+    assert.equal(profile(c).enabled, false);
+    assert.equal(
+      s.quote.some((q) => q.student === c),
+      false,
+    );
+    await save('save_household', { ...family, household: 'Empty', members: [], moves: [] });
   } finally {
     await db.close();
   }

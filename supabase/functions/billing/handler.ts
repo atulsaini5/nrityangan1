@@ -160,6 +160,9 @@ type Dependencies = { client: () => any; adminKey: () => string; allowedOrigins:
 const limit = 3 * 1024 * 1024;
 const actions = [
   'state',
+  'household_directory',
+  'save_household',
+  'assign_household',
   'preview',
   'import',
   'save_statements',
@@ -236,6 +239,12 @@ export function createBillingHandler(deps: Dependencies) {
         return result.data;
       }
       if (action === 'state') return reply(await read());
+      if (action === 'household_directory') {
+        if (typeof body.student !== 'string' || body.student.length !== 36) return fail('Choose a saved student.');
+        const result = await db.rpc('billing_student_household', { sid: body.student });
+        if (result.error) throw Error();
+        return reply({ current: result.data || '' });
+      }
       if (action === 'export') {
         if (!['student', 'month', 'payments'].includes(body.mode)) return fail('Choose an export.');
         return new Response(exportCsv(await read(), body.mode, body.student), {
@@ -247,6 +256,28 @@ export function createBillingHandler(deps: Dependencies) {
         });
       }
       if (!Number.isSafeInteger(body.version)) return fail('Refresh before editing.');
+      if (action === 'save_household' || action === 'assign_household') {
+        const validIds = (ids: unknown) =>
+          Array.isArray(ids) &&
+          ids.length <= 1000 &&
+          ids.every((id) => typeof id === 'string' && id.length === 36);
+        if (
+          typeof body.household !== 'string' ||
+          body.household.length > 120 ||
+          typeof body.create !== 'boolean' ||
+          !validIds(body.moves) ||
+          ((action === 'save_household' || body.create) && !body.household.trim())
+        )
+          return fail('Check the household name and membership changes.');
+        if (
+          action === 'save_household' &&
+          (!validIds(body.members) ||
+            !Array.isArray(body.aliases) ||
+            body.aliases.some((a: unknown) => typeof a !== 'string' || a.length > 250))
+        )
+          return fail('Choose students and enter payer names up to 250 characters each.');
+        if (action === 'assign_household' && !validIds([body.student])) return fail('Choose a saved student.');
+      }
       if (action === 'save_statements') {
         const files = body.files;
         if (

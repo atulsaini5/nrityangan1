@@ -3,6 +3,7 @@ import { dollars, monthTitle, monthlyStudents, normalize, funded, tuitionHint } 
 import { name, useLedger, receiptName } from './Workspace';
 import { Manual, Editor as ReceiptEditor } from './Activity';
 import { Editor as Profile } from './Students';
+import { StudentHousehold } from './Households';
 
 export function Sources() {
   const { s, r, save, discard } = useLedger();
@@ -133,9 +134,13 @@ export default function Monthly({ go }: { go: (i: number, id?: string) => void }
           </p>
           <div className="bar">
             <button onClick={() => setDetail('record')}>Record a payment</button>
+            <button onClick={() => setDetail('household')}>
+              Household{current.profile?.household ? ' · ' + current.profile.household : ''}
+            </button>
             <button onClick={() => setDetail('profile')}>Tuition settings</button>
           </div>
           {detail === 'record' && <Manual student={student} />}
+          {detail === 'household' && <StudentHousehold student={student} />}
           {detail === 'profile' && <Profile student={student} payers={false} />}
           <h3>Payments across all months</h3>
           {!history.length && <p>No payments linked yet.</p>}

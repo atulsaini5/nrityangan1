@@ -6,6 +6,7 @@ import { Context, name, useLedger, type Workspace, type Payload } from './billin
 import Students from './billing/Students';
 import Activity from './billing/Activity';
 import { PayerMapping } from './billing/Payers';
+import Households from './billing/Households';
 import './billing/billing.css';
 
 const endpoint = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '') + '/functions/v1/billing';
@@ -17,6 +18,7 @@ const tabs = [
   'Payments to review',
   'All payments',
   'Accounting',
+  'Households',
 ];
 function Overview() {
   const { s, r, save, download, dirty } = useLedger();
@@ -175,7 +177,7 @@ export default function BillingAdmin({
 }: {
   accessCode: string;
   active: boolean;
-  openPayers?: { student: string };
+  openPayers?: { student: string; household?: boolean };
 }) {
   const [payerStudent, setPayerStudent] = useState('');
   const [target, focus] = useState('');
@@ -242,6 +244,10 @@ export default function BillingAdmin({
               (n === 1 ? ' student still has' : ' students still have') +
               ' an outstanding balance on posted tuition.',
           );
+        } else if (action === 'save_household' || action === 'assign_household') {
+          setTab(7);
+          focus(action === 'assign_household' ? String(p.student) : '');
+          setNotice(p.household ? 'Saved household · ' + p.household : 'Household membership removed.');
         } else if (action !== 'state') setNotice('Saved. Totals updated.');
       }
     } catch (e) {
@@ -255,8 +261,10 @@ export default function BillingAdmin({
   }, [active]);
   useEffect(() => {
     if (openPayers && discard()) {
-      setPayerStudent(openPayers.student);
-      setTab(1);
+      document.getElementById('admin-billing')?.scrollIntoView({ block: 'start' });
+      setPayerStudent(openPayers.household ? '' : openPayers.student);
+      focus(openPayers.household ? openPayers.student : '');
+      setTab(openPayers.household ? 7 : 1);
       reset((v) => v + 1);
       if (dirty && !busy) void request('state');
     }
@@ -305,15 +313,15 @@ export default function BillingAdmin({
         {s && <strong>{s.periods.some((p) => p.month === month && p.finalized) ? 'Finalized' : 'Open'}</strong>}
       </div>
       <div className="bar">
-        {tabs.map((label, i) => (
+        {[0, 1, 7, 2, 3, 4, 5, 6].map((i) => (
           <button
-            key={label}
+            key={tabs[i]}
             aria-pressed={i === tab}
             onClick={() => {
               if (tab !== i) go(i);
             }}
           >
-            {label}
+            {tabs[i]}
           </button>
         ))}
       </div>
@@ -339,6 +347,8 @@ export default function BillingAdmin({
           <div key={generation + '-' + tab} className="space-y-4">
             {tab === 0 ? (
               <Monthly go={go} />
+            ) : tab === 7 ? (
+              <Households student={target} openStudent={(id) => go(1, id)} />
             ) : tab === 2 ? (
               <Import />
             ) : tab === 6 ? (
