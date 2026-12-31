@@ -48,7 +48,11 @@ export function Sources() {
   );
 }
 
-export default function Monthly({ go }: { go: (i: number, id?: string) => void }) {
+export default function Monthly({
+  go,
+}: {
+  go: (tab: 'Import payments' | 'Payer mapping' | 'Payments to review', id?: string) => void;
+}) {
   const { s, r, save, discard } = useLedger();
   const [filter, set] = useState('Attention'),
     [q, search] = useState(''),
@@ -155,7 +159,7 @@ export default function Monthly({ go }: { go: (i: number, id?: string) => void }
       <section>
         <div className="flex flex-wrap justify-between items-center gap-3">
           <h2>Monthly Tuition</h2>
-          <button className="primary" onClick={() => go(2)}>
+          <button className="primary" onClick={() => go('Import payments')}>
             Import payments
           </button>
         </div>
@@ -176,8 +180,8 @@ export default function Monthly({ go }: { go: (i: number, id?: string) => void }
               {s.quote.length} tuition charges ready to post · {dollars(expected - r.expected)}
             </summary>
             <p>
-              Expected tuition includes these estimates. Outstanding balances include posted tuition only. Check
-              starts, discounts and pauses before posting.
+              Posting records what students owe. It won’t take money or send a bill. Check start dates, discounts
+              and pauses first.
             </p>
             {s.quote.map((a) => (
               <p key={a.student}>
@@ -287,12 +291,12 @@ export default function Monthly({ go }: { go: (i: number, id?: string) => void }
       <section>
         <div className="bar">
           <h2>Payments to review ({reviews.length})</h2>
-          <button onClick={() => go(3)}>Match by payer · all months</button>
-          <button onClick={() => go(4)}>Review all receipts</button>
+          <button onClick={() => go('Payer mapping')}>Match by payer · all months</button>
+          <button onClick={() => go('Payments to review')}>Review all receipts</button>
         </div>
         {reviews.map((p) => (
           <div key={p.id}>
-            <button onClick={() => go(4, p.id)}>
+            <button onClick={() => go('Payments to review', p.id)}>
               {receiptName(p)} · {funded(p) ? 'Choose student' : p.kind}
             </button>
           </div>

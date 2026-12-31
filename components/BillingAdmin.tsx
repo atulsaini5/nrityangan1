@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { dollars, report, monthTitle, type State } from '../lib/billing';
 import Monthly from './billing/Monthly';
+import PaymentYear from './billing/PaymentYear';
 import Import from './billing/Import';
 import { Context, name, useLedger, type Workspace, type Payload } from './billing/Workspace';
 import Students from './billing/Students';
@@ -11,13 +12,15 @@ import './billing/billing.css';
 const endpoint = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '') + '/functions/v1/billing';
 const tabs = [
   'Monthly Tuition',
+  'Student payments',
   'Students',
   'Import payments',
   'Payer mapping',
   'Payments to review',
   'All payments',
   'Accounting',
-];
+] as const;
+type Tab = (typeof tabs)[number];
 function Overview() {
   const { s, r, save, download, dirty } = useLedger();
   const period = s.periods.find((p) => p.month === s.month);
@@ -180,7 +183,7 @@ export default function BillingAdmin({
   const [payerStudent, setPayerStudent] = useState('');
   const [target, focus] = useState('');
   const [s, setState] = useState<State>(),
-    [tab, setTab] = useState(0);
+    [tab, setTab] = useState<Tab>('Monthly Tuition');
   const [month, setMonth] = useState(() =>
     new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(new Date()).slice(0, 7),
   );
@@ -190,13 +193,13 @@ export default function BillingAdmin({
     [dirty, setDirty] = useState(false);
   const [generation, reset] = useState(0);
   const discard = () => {
-    if (dirty && !window.confirm('Discard unsaved changes in ' + tabs[tab] + '?')) return false;
+    if (dirty && !window.confirm('Discard unsaved changes in ' + tab + '?')) return false;
     setDirty(false);
     setError('');
     setNotice('');
     return true;
   };
-  const go = (i: number, id = '') => {
+  const go = (i: Tab, id = '') => {
     if (discard()) {
       setPayerStudent('');
       focus(id);
@@ -233,7 +236,7 @@ export default function BillingAdmin({
         setDirty(false);
         reset((v) => v + 1);
         if (action === 'save_statements') {
-          setTab(0);
+          setTab('Monthly Tuition');
           focus('');
           const n = report(data).students.filter((t) => t.remaining > 0).length;
           setNotice(
@@ -256,7 +259,7 @@ export default function BillingAdmin({
   useEffect(() => {
     if (openPayers && discard()) {
       setPayerStudent(openPayers.student);
-      setTab(1);
+      setTab('Students');
       reset((v) => v + 1);
       if (dirty && !busy) void request('state');
     }
@@ -287,37 +290,39 @@ export default function BillingAdmin({
       : null;
   return (
     <fieldset className="billing" disabled={busy}>
+      {tab !== 'Student payments' && (
+        <div className="bar">
+          <label>
+            {monthTitle(month)} · Pacific
+            <input
+              type="month"
+              min="2000-01"
+              max="2099-12"
+              value={month}
+              onChange={(e) => {
+                if (e.target.validity.valid && e.target.value && discard())
+                  void request('state', { month: e.target.value });
+              }}
+            />
+          </label>
+          <button onClick={() => discard() && request('state')}>Refresh</button>
+          {s && <strong>{s.periods.some((p) => p.month === month && p.finalized) ? 'Finalized' : 'Open'}</strong>}
+        </div>
+      )}
       <div className="bar">
-        <label>
-          {monthTitle(month)} · Pacific
-          <input
-            type="month"
-            min="2000-01"
-            max="2099-12"
-            value={month}
-            onChange={(e) => {
-              if (e.target.validity.valid && e.target.value && discard())
-                void request('state', { month: e.target.value });
-            }}
-          />
-        </label>
-        <button onClick={() => discard() && request('state')}>Refresh</button>
-        {s && <strong>{s.periods.some((p) => p.month === month && p.finalized) ? 'Finalized' : 'Open'}</strong>}
-      </div>
-      <div className="bar">
-        {tabs.map((label, i) => (
+        {tabs.map((label) => (
           <button
             key={label}
-            aria-pressed={i === tab}
+            aria-pressed={label === tab}
             onClick={() => {
-              if (tab !== i) go(i);
+              if (tab !== label) go(label);
             }}
           >
             {label}
           </button>
         ))}
       </div>
-      {tab === 6 && r && !r.complete && (
+      {tab === 'Accounting' && r && !r.complete && (
         <p className="rounded-xl bg-amber-50 p-3 text-amber-900">
           Incomplete reconciliation · {r.accounts.filter((a) => a.activity === 'missing').length} missing exports ·{' '}
           {r.issues.length} unresolved · {r.holds.length} attendance checks. Recorded balances may change.
@@ -331,24 +336,29 @@ export default function BillingAdmin({
             (error ? 'text-red-800' : 'text-slate-800')
           }
         >
-          {busy ? 'Working…' : error || notice || 'Unsaved changes in ' + tabs[tab]}
+          {busy ? 'Working…' : error || notice || 'Unsaved changes in ' + tab}
         </div>
       )}
       {context && (
         <Context.Provider value={context}>
           <div key={generation + '-' + tab} className="space-y-4">
-            {tab === 0 ? (
+            {tab === 'Monthly Tuition' ? (
               <Monthly go={go} />
-            ) : tab === 2 ? (
+            ) : tab === 'Student payments' ? (
+              <section>
+                <h2>Student payments</h2>
+                <PaymentYear choose={(id) => go('Students', id)} />
+              </section>
+            ) : tab === 'Import payments' ? (
               <Import />
-            ) : tab === 6 ? (
+            ) : tab === 'Accounting' ? (
               <Overview />
-            ) : tab === 1 ? (
+            ) : tab === 'Students' ? (
               <Students payerStudent={payerStudent} initial={target} />
-            ) : tab === 3 ? (
+            ) : tab === 'Payer mapping' ? (
               <PayerMapping />
             ) : (
-              <Activity review={tab === 4} initial={target} />
+              <Activity review={tab === 'Payments to review'} initial={target} />
             )}
           </div>
         </Context.Provider>
