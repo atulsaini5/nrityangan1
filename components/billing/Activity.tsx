@@ -9,17 +9,23 @@ import {
   type Receipt,
 } from '../../lib/billing';
 import { Allocations, chargeName, Household, receiptName, useForm, useLedger, name } from './Workspace';
-import Import from './Import';
 
-function Manual() {
-  const form = useForm();
+export function Manual({ student }: { student?: string }) {
+  const form = useForm(),
+    { s, r } = useLedger();
   return (
     <section>
       <h2>Record a payment</h2>
       <form
         {...form(
           'manual',
-          (f) => ({ ...f, gross: cents(f.gross), fee: f.fee ? cents(f.fee) : null }),
+          (f) => ({
+            ...f,
+            student,
+            charge: f.charge || undefined,
+            gross: cents(f.gross),
+            fee: f.fee ? cents(f.fee) : null,
+          }),
           'Record this completed payment?',
         )}
       >
@@ -44,7 +50,23 @@ function Manual() {
             Fee (blank if unknown)
             <input name="fee" inputMode="decimal" />
           </label>
-          <Household />
+          {student ? (
+            <label>
+              Apply to tuition
+              <select name="charge">
+                <option value="">Record for this student only</option>
+                {s.charges
+                  .filter((c) => c.student === student && c.category === 'tuition' && r.due(c) > 0)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.month} · {dollars(r.due(c))} due
+                    </option>
+                  ))}
+              </select>
+            </label>
+          ) : (
+            <Household />
+          )}
           <label>
             Memo
             <input name="memo" />
@@ -119,10 +141,12 @@ function Split({ p }: { p: Receipt }) {
     </form>
   );
 }
-function Editor({ p }: { p: Receipt }) {
+export function Editor({ p }: { p: Receipt }) {
   const { s, r, discard } = useLedger(),
     form = useForm();
   const [mode, setMode] = useState('Details');
+  const [studentQuery, findStudent] = useState('');
+  const [recipient, choose] = useState(p.recipient || '');
   const candidates = matches(s, p);
   const contacts = contactIndex(s)(p);
   const contactList = contacts.length > 0 && (
@@ -210,14 +234,22 @@ function Editor({ p }: { p: Receipt }) {
           </p>
           <Household value={p.household || ''} />
           <label>
+            Search students
+            <input type="search" value={studentQuery} onChange={(e) => findStudent(e.target.value)} />
+          </label>
+          <label>
             Student for the unallocated amount
-            <select name="recipient" defaultValue={p.recipient || ''}>
+            <select name="recipient" value={recipient} onChange={(e) => choose(e.target.value)}>
               <option value="">No individual assignment</option>
-              {s.students.map((student) => (
-                <option key={student.id} value={student.id}>
-                  {name(s, student.id)}
-                </option>
-              ))}
+              {s.students
+                .filter(
+                  (t) => t.id === recipient || t.name.toLowerCase().includes(studentQuery.trim().toLowerCase()),
+                )
+                .map((student) => (
+                  <option key={student.id} value={student.id}>
+                    {name(s, student.id)}
+                  </option>
+                ))}
             </select>
           </label>
           <p>
@@ -366,9 +398,9 @@ function ContactReview() {
     </section>
   );
 }
-export default function Activity({ review }: { review: boolean }) {
+export default function Activity({ review, initial = '' }: { review: boolean; initial?: string }) {
   const { s, r, save, download, discard } = useLedger();
-  const [selected, select] = useState(''),
+  const [selected, select] = useState(initial),
     [q, search] = useState(''),
     [filter, change] = useState(review ? 'Review' : 'All');
   const visible = s.receipts.filter(
@@ -405,9 +437,7 @@ export default function Activity({ review }: { review: boolean }) {
         >
           Close receipt
         </button>
-      ) : review ? (
-        <Import />
-      ) : (
+      ) : review ? null : (
         <Manual />
       )}
       {review && !selected && <ContactReview />}

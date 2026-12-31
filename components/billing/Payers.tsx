@@ -265,7 +265,7 @@ function GroupReview({ group }: { group: Group }) {
             </select>
           </label>
           <p>
-            For siblings, choose their shared household. Confirm any allocation separately under Import and review.
+            For siblings, choose their shared household. Confirm allocations separately under Payments to review.
           </p>
           {destination &&
             !remembered &&
@@ -345,7 +345,7 @@ export function PayerMapping() {
       <h3>
         {groups.length
           ? groups.length + ' payer groups'
-          : 'No matching payments. Upload monthly CSVs in Import and review.'}
+          : 'No matching payments. Upload monthly CSVs in Import payments.'}
       </h3>
       {groups.map((g) => (
         <div className="entry" key={g.key}>

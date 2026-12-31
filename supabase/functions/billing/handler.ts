@@ -7,7 +7,7 @@ import {
   type Receipt,
   type Charge,
 } from '../../../lib/billing.ts';
-import { parseImport } from './csv.ts';
+import { parseImport, prepareStatements, type Statement } from './csv.ts';
 
 export function csvCell(value: unknown) {
   let v = String(value ?? '');
@@ -162,6 +162,7 @@ const actions = [
   'state',
   'preview',
   'import',
+  'save_statements',
   'none',
   'cover',
   'profile',
@@ -246,6 +247,60 @@ export function createBillingHandler(deps: Dependencies) {
         });
       }
       if (!Number.isSafeInteger(body.version)) return fail('Refresh before editing.');
+      if (action === 'save_statements') {
+        const files = body.files;
+        if (
+          !Array.isArray(files) ||
+          !files.length ||
+          files.length > 12 ||
+          files.some(
+            (f: Statement) =>
+              !f ||
+              !sources.some((x) => x === f.source) ||
+              typeof f.account !== 'string' ||
+              !f.account.trim() ||
+              f.account.length > 100 ||
+              typeof f.csv !== 'string' ||
+              new TextEncoder().encode(f.csv).length > 1048576,
+          )
+        )
+          return fail('Choose up to 12 CSVs of 1 MiB or less, with a provider and account for each.');
+        const state = await read();
+        if (state.version !== body.version) return fail('Refresh and review the statements again.', 409);
+        let prepared;
+        try {
+          prepared = await prepareStatements(files, state);
+        } catch (e) {
+          return fail((e as Error).message);
+        }
+        const confirmed = [];
+        for (const [i, batch] of prepared.entries()) {
+          if (batch.digest !== files[i].digest) return fail('Statement changed. Please review again.', 409);
+          if (batch.repeated) continue;
+          const choices = files[i].choices;
+          const seen = new Set<number>();
+          if (!Array.isArray(choices)) return fail('Review the selected payments.');
+          for (const choice of choices) {
+            const row = batch.rows.find((r) => r.line === choice?.line);
+            if (
+              !row ||
+              seen.has(row.line) ||
+              row.decision === 'skip' ||
+              row.kind !== 'payment' ||
+              row.status !== 'completed' ||
+              !Array.isArray(choice.parts) ||
+              choice.parts.length > 100 ||
+              choice.parts.some((a: { cents: number }) => !Number.isSafeInteger(a?.cents) || a.cents <= 0) ||
+              choice.parts.reduce((n: number, a: { cents: number }) => n + a.cents, 0) > row.gross!
+            )
+              return fail('Check the selected payments and split amounts.');
+            seen.add(row.line);
+          }
+          confirmed.push({ ...batch, choices });
+        }
+        if (!confirmed.length) return fail('All statements are already saved.', 409);
+        body = { action, month, version: state.version, files: confirmed };
+      }
       if (action === 'save_payer') {
         if (
           typeof body.name !== 'string' ||
@@ -338,7 +393,9 @@ export function createBillingHandler(deps: Dependencies) {
         if (!report(state).complete || state.quote.length)
           return fail('Resolve coverage, activity and tuition preview first.');
       }
-      const { data, error } = await db.rpc('billing_post', { p: body });
+      const rpc =
+        action === 'save_statements' || (action === 'manual' && body.student) ? 'billing_import' : 'billing_post';
+      const { data, error } = await db.rpc(rpc, { p: body });
       if (!error) return reply(data);
       if (error.code === '40001') return fail('Another edit was saved. Refresh and review again.', 409);
       if (error.code === '23505') return fail('This entry has already been posted.', 409);

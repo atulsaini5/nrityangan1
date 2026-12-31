@@ -21,6 +21,8 @@ const { report, cents, matches, contactIndex, payerGroups, proposedRecipients, s
 const imports = { '../../../lib/billing.ts': model };
 const parser = await moduleURL('supabase/functions/billing/csv.ts', imports);
 const { parseImport } = await import(parser);
+const { inspectStatement, prepareStatements } = await import(parser);
+const { monthlyStudents, tuitionHint } = await import(model);
 const { createBillingHandler, csvCell } = await import(
   await moduleURL('supabase/functions/billing/handler.ts', { ...imports, './csv.ts': parser })
 );
@@ -179,6 +181,7 @@ test('admin authorization precedes all data access, including preview and export
     'state',
     'preview',
     'import',
+    'save_statements',
     'export',
     'manual',
     'allocate',
@@ -195,6 +198,144 @@ test('admin authorization precedes all data access, including preview and export
     }
   assert.equal((await handler(new Request('https://example.test/billing'))).status, 405);
   assert.equal((await handler(request({ csv: 'x'.repeat(3145728) }))).status, 413);
+});
+test('provider setup, dates, zero fees, outgoing money and conflicting tuition months', async () => {
+  const csv =
+    'Date,Time,TimeZone,Name,Type,Status,Currency,Amount,Fees,Total,Transaction ID\n' +
+    '01/03/2026,13:00:00,PST,Sender,Mobile Payment,Completed,USD,125,0.00,125,x1';
+  const info = inspectStatement(csv);
+  assert.equal(info.source, 'PayPal');
+  assert.equal(info.order, '');
+  assert.equal(info.zone, false);
+  assert.deepEqual(info.samples, ['01/03/2026']);
+  assert.equal(inspectStatement(csv.replace('01/03', '13/01')).order, 'DMY');
+  assert.equal(inspectStatement(csv.replace('01/03', '01/13')).order, 'MDY');
+  const file = { source: 'PayPal', account: 'studio', mapping, csv };
+  await assert.rejects(
+    prepareStatements([{ ...file, mapping: { ...mapping, order: 'ISO' } }], empty),
+    /month\/day/,
+  );
+  const [first, again] = await prepareStatements([file, file], empty);
+  assert.equal(first.rows[0].fee, 0);
+  assert.equal(first.rows[0].net, 12500);
+  assert.ok(again.repeated);
+  assert.equal(again.rows[0].decision, 'skip');
+  const [bad] = await prepareStatements([{ ...file, csv: csv.replace('0.00,125', '0.00,120') }], empty);
+  assert.equal(bad.rows[0].kind, 'invalid');
+  assert.equal(tuitionHint('Dec tuition', '2026-01-05'), '2025-12');
+  assert.equal(tuitionHint('Jan and Feb tuition', '2026-01-05'), 'Check months');
+});
+test('monthly import is atomic, links first payments and applies three sources across students and months', async () => {
+  const { db, client } = await createGuestRuntime();
+  try {
+    const [{ id: a }, { id: b }, { id: c }] = (
+      await db.query("insert into students(display_name) values ('First'),('Second'),('Third') returning id")
+    ).rows;
+    await db.exec(await fs.readFile('supabase/migrations/20261231000000_billing_reconciliation.sql', 'utf8'));
+    await db.exec(await fs.readFile('supabase/migrations/20261231220000_billing_monthly_import.sql', 'utf8'));
+    const [{ id: newbie }] = (await db.query("insert into students(display_name) values ('New') returning id"))
+      .rows;
+    for (const role of ['anon', 'authenticated']) {
+      await db.exec('set role ' + role);
+      for (const query of [
+        "select billing_import('{}')",
+        'select * from billing_student_defaults',
+        'select * from billing_starts()',
+        "select billing_state('2026-02')",
+      ])
+        await assert.rejects(db.query(query), /permission denied/);
+      await db.exec('reset role');
+    }
+    await db.exec('set role service_role');
+    const handler = createBillingHandler({
+      client: () => client,
+      adminKey: () => 'synthetic',
+      allowedOrigins: [],
+    });
+    let s;
+    const call = (action, p = {}) =>
+      handler(request({ month: s?.month || '2026-01', version: s?.version, action, ...p }));
+    const save = async (action, p) => {
+      const res = await call(action, p),
+        v = await res.json();
+      assert.equal(res.status, 200, action + ' ' + v.error);
+      s = v;
+    };
+    await save('state');
+    assert.equal(s.students.find((t) => t.id === a).default_rate, 12500);
+    assert.equal(s.students.find((t) => t.id === newbie).default_rate, 15000);
+    for (const student of [a, b, c])
+      await save('profile', {
+        student,
+        household: 'Example',
+        starts: s.month,
+        enabled: true,
+        rate: 12500,
+        discount: student === b ? 2500 : 0,
+        effective: s.month,
+        pauses: student === c ? ['2026-02'] : [],
+      });
+    await save('generate', { quote: s.quote });
+    assert.equal(monthlyStudents(s).filter((t) => t.status === 'Unpaid').length, 3);
+    await save('state', { month: '2026-02' });
+    await save('generate', { quote: s.quote });
+    assert.equal(monthlyStudents(s).find((t) => t.id === c).status, 'Paused');
+    const part = (id, month, amount) => ({
+      charge: s.charges.find((x) => x.student === id && x.month === '2026-0' + month).id,
+      cents: amount,
+    });
+    const statements = [
+      { source: 'PayPal', csv: header + payment, mapping },
+      { source: 'Zelle', csv: zelle.replace('01/04', '02/04') + '\n02/05/2026,Zelle Unknown,25', mapping: bank },
+      {
+        source: 'Venmo',
+        csv: 'ID,Datetime,From,To,Type,Status,Amount (total)\nv1,2026-02-07T01:00:00Z,Parent,Studio,Payment,Complete,+ $100.00',
+        mapping: bank,
+      },
+    ].map((f) => ({ ...f, account: 'studio' }));
+    const prepared = await prepareStatements(statements, s);
+    const choices = [
+      [{ line: 2, student: a, remember: true, parts: [part(a, 1, 12500)] }],
+      [{ line: 2, parts: [part(a, 2, 5000), part(b, 1, 7500)] }],
+      [{ line: 2, student: b, parts: [part(b, 1, 2500), part(b, 2, 7500)] }],
+    ];
+    const files = statements.map((f, i) => ({ ...f, digest: prepared[i].digest, choices: choices[i] }));
+    const invalid = structuredClone(files);
+    invalid[2].choices[0].parts = [part(b, 1, 5000)];
+    assert.equal((await call('save_statements', { files: invalid })).status, 400);
+    await save('state');
+    assert.equal(s.receipts.length, 0);
+    await save('save_statements', { files });
+    assert.equal(s.batches.length, 3);
+    assert.equal(s.receipts.length, 4);
+    assert.equal(s.coverage.length, 0);
+    assert.equal(s.payers.length, 1);
+    assert.equal(payerGroups(s).flatMap((g) => g.open).length, 1);
+    assert.equal(monthlyStudents(s).find((t) => t.id === a).status, 'Partially paid');
+    assert.equal(report(s).outstanding, 10000);
+    assert.equal((await call('save_statements', { files })).status, 409);
+    await save('state', { month: '2026-01' });
+    assert.equal(report(s).allocated, 22500);
+    assert.equal(monthlyStudents(s).find((t) => t.id === a).status, 'Paid');
+    const receipt = s.receipts.find((t) => t.payer === 'Zelle Unknown').id;
+    await save('map_payer', { student: newbie, receipts: [receipt] });
+    assert.equal(s.profiles.find((t) => t.student === newbie).starts, '2026-02');
+    assert.equal(s.quote.length, 0);
+    await save('manual', {
+      student: newbie,
+      received: '2026-01-01',
+      gross: 1000,
+      payer: 'Parent',
+      account: 'Cash',
+    });
+    assert.equal(s.profiles.find((t) => t.student === newbie).starts, '2026-01');
+    assert.equal(s.quote[0].rate, 15000);
+    assert.equal(s.charges.filter((x) => x.student === newbie).length, 0);
+    await save('generate', { quote: s.quote });
+    assert.equal(s.charges.find((x) => x.student === newbie).rate, 15000);
+  } finally {
+    await db.close();
+  }
 });
 test('optional payers, sibling links, historical matching and separate tuition confirmation', async () => {
   const { db, client } = await createGuestRuntime();

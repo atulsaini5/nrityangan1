@@ -41,7 +41,7 @@ const names: Record<(typeof fields)[number], string[]> = {
   currency: ['currency', 'currency code'],
   gross: ['gross', 'amount (total)', 'amount', 'transaction amount', 'credit', 'deposit'],
   fee: ['fee', 'amount (fee)', 'fees'],
-  net: ['net', 'net amount'],
+  net: ['net', 'net amount', 'total'],
 };
 function records(input: string) {
   const result: string[][] = [];
@@ -79,6 +79,45 @@ function records(input: string) {
   if (quoted) throw Error('Unclosed quoted field.');
   if (result.length > 2010) throw Error('Split this file into at most 2,000 activity rows.');
   return result;
+}
+// Infer only from columns and unambiguous dates, never the filename or the selected month.
+export function inspectStatement(csv: string, columns: Mapping['columns'] = {}) {
+  const lines = records(csv);
+  const column = (row: string[], f: keyof Mapping['columns']) =>
+    (columns[f] ? [normalize(columns[f]!)] : names[f]).map((x) => row.indexOf(x)).find((i) => i >= 0) ?? -1;
+  const start = lines.findIndex(
+    (row) => column(row.map(normalize), 'date') >= 0 && column(row.map(normalize), 'gross') >= 0,
+  );
+  const headers = (lines[start] || []).map(normalize);
+  const has = (...keys: string[]) => keys.every((x) => headers.includes(x));
+  const source = has('payment type', 'effective date', 'confirmation or transaction number')
+    ? 'Zelle'
+    : has('datetime', 'id', 'amount (total)', 'from')
+      ? 'Venmo'
+      : has('transaction id', 'currency', 'type', 'status') &&
+          (has('gross', 'fee', 'net') || has('amount', 'fees', 'total'))
+        ? 'PayPal'
+        : '';
+  const get = (row: string[], field: keyof Mapping['columns']) => row[column(headers, field)]?.trim() || '';
+  const rows = start < 0 ? [] : lines.slice(start + 1).filter((row) => /^\d/.test(get(row, 'date')));
+  const dates = rows.map((row) => get(row, 'date'));
+  const local = dates.map((d) => /^(\d{1,2})[.\/-](\d{1,2})[.\/-]\d{4}/.exec(d)).filter(Boolean);
+  const md = local.some((m) => Number(m![2]) > 12),
+    dm = local.some((m) => Number(m![1]) > 12);
+  const order: Mapping['order'] | '' = !local.length ? 'ISO' : md === dm ? '' : md ? 'MDY' : 'DMY';
+  return {
+    source,
+    order,
+    headers,
+    conflict: md && dm,
+    samples: local.slice(0, 3).map((m) => m![0]),
+    zone: rows.some((row) => {
+      const t = [get(row, 'date'), get(row, 'time')].join(' ').trim();
+      return t.includes(':') && !get(row, 'zone') && !/(?:Z|[+-]\d\d:?\d\d|[A-Z]{3,4})$/i.test(t);
+    }),
+    currency: rows.some((row) => !get(row, 'currency')),
+    status: rows.some((row) => !get(row, 'status')),
+  };
 }
 const pacific = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
 const wallClocks = new Map(
@@ -150,6 +189,12 @@ function bankActivity(row: Payment, to: string, from: string) {
 function classify(r: Payment, source: string) {
   const info = [r.type, r.memo, r.payer].join(' ');
   if (!r.gross) return ['review', 'Check zero amount'];
+  if (source === 'PayPal') {
+    if (/authorization/i.test(r.type)) return ['excluded', 'Authorization only'];
+    if (/^bank deposit to (pp|paypal) account$/i.test(r.type)) return ['transfer', 'Bank funding'];
+    if (r.gross < 0 && /payment$/i.test(r.type) && !/refund|reversal|chargeback/i.test(r.type))
+      return ['excluded', 'Outgoing PayPal payment'];
+  }
   if (/refund|chargeback|reversal|reversed/i.test([r.type, r.memo, source === 'Zelle' ? r.payer : ''].join(' ')))
     return r.gross < 0 ? ['refund', 'Link original payment'] : ['review', 'Check refund direction'];
   if (
@@ -285,7 +330,7 @@ export async function parseImport(
       r.received = dateOf(r.original, r.zone, map.order);
       if (!r.original.includes(':')) r.zone = get('zone');
       if (r.currency !== 'USD' || /[€£¥]/.test(get('gross'))) throw Error('Verify currency. Only USD supported.');
-      if (get('fee')) r.fee = cents(get('fee')) * (map.feeSigned ? -1 : 1);
+      if (get('fee')) r.fee = cents(get('fee')) * (map.feeSigned ? -1 : 1) || 0;
       if (get('net')) r.net = cents(get('net'));
       if (r.fee !== null) {
         if (r.net !== null && r.net !== r.gross - r.fee)
@@ -346,4 +391,41 @@ export async function parseImport(
   }
   if (!rows.length || rows.length > 2000) throw Error('Choose a file with 1–2,000 activity rows.');
   return { headers, rows, digest, repeated };
+}
+
+export type Statement = { csv: string; account: string; source: string; mapping: Mapping };
+// The client previews and the authenticated server independently replays the
+// same ordered files. Include earlier rows so overlapping exports are safe.
+export async function prepareStatements(files: Statement[], s: State) {
+  const state = { ...s, batches: [...s.batches], receipts: [...s.receipts] };
+  const output = [];
+  for (const file of files) {
+    const { csv, source, mapping } = file,
+      account = file.account.trim().toLowerCase();
+    const info = inspectStatement(csv, mapping.columns);
+    if (info.source && info.source !== source)
+      throw Error('This statement looks like ' + info.source + '. Check the provider.');
+    if (info.conflict || (info.order && info.order !== 'ISO' && info.order !== mapping.order))
+      throw Error('Check the date order in ' + source + '.');
+    if (!info.order && mapping.order === 'ISO') throw Error('Choose month/day or day/month for ' + source + '.');
+    if (info.zone && !mapping.zone) throw Error('Confirm the time zone for ' + source + '.');
+    const preview = await parseImport(csv, source, account, mapping, state);
+    const id = String(output.length);
+    output.push({ ...preview, account, source, mapping });
+    state.batches.push({ id, source, account, mapping, digest: preview.digest, month: s.month });
+    for (const row of preview.rows) {
+      if (row.decision === 'skip') continue;
+      state.receipts.push({
+        ...row,
+        source,
+        account,
+        recipient: null,
+        household: null,
+        linked: null,
+        batch: id,
+        id: id + '-' + row.line,
+      });
+    }
+  }
+  return output;
 }

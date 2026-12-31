@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { dollars, report, type State } from '../lib/billing';
+import { dollars, report, monthTitle, type State } from '../lib/billing';
+import Monthly from './billing/Monthly';
+import Import from './billing/Import';
 import { Context, name, useLedger, type Workspace, type Payload } from './billing/Workspace';
 import Students from './billing/Students';
 import Activity from './billing/Activity';
@@ -7,7 +9,15 @@ import { PayerMapping } from './billing/Payers';
 import './billing/billing.css';
 
 const endpoint = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '') + '/functions/v1/billing';
-const tabs = ['Monthly overview', 'Students', 'Import and review', 'Payer mapping', 'Payments'];
+const tabs = [
+  'Monthly Tuition',
+  'Students',
+  'Import payments',
+  'Payer mapping',
+  'Payments to review',
+  'All payments',
+  'Accounting',
+];
 function Overview() {
   const { s, r, save, download, dirty } = useLedger();
   const period = s.periods.find((p) => p.month === s.month);
@@ -124,7 +134,7 @@ function Overview() {
               )}
           </div>
         ))}
-        <p>{r.issues.length} unresolved items. Use Import and review to resolve activity or confirm coverage.</p>
+        <p>{r.issues.length} unresolved items. Use Payments to review to resolve activity.</p>
         {!!r.holds.length && (
           <p>
             Confirm attendance in Students before closing · {r.holds.map((p) => name(s, p.student)).join(', ')}
@@ -168,6 +178,7 @@ export default function BillingAdmin({
   openPayers?: { student: string };
 }) {
   const [payerStudent, setPayerStudent] = useState('');
+  const [target, focus] = useState('');
   const [s, setState] = useState<State>(),
     [tab, setTab] = useState(0);
   const [month, setMonth] = useState(() =>
@@ -179,11 +190,18 @@ export default function BillingAdmin({
     [dirty, setDirty] = useState(false);
   const [generation, reset] = useState(0);
   const discard = () => {
-    if (dirty && !window.confirm('Discard unsaved billing edits?')) return false;
+    if (dirty && !window.confirm('Discard unsaved changes in ' + tabs[tab] + '?')) return false;
     setDirty(false);
     setError('');
     setNotice('');
     return true;
+  };
+  const go = (i: number, id = '') => {
+    if (discard()) {
+      setPayerStudent('');
+      focus(id);
+      setTab(i);
+    }
   };
   async function request(action: string, p: Payload = {}, done?: (value: any) => void) {
     setBusy(true);
@@ -214,7 +232,17 @@ export default function BillingAdmin({
         setMonth(data.month);
         setDirty(false);
         reset((v) => v + 1);
-        if (action !== 'state') setNotice('Saved. Totals updated.');
+        if (action === 'save_statements') {
+          setTab(0);
+          focus('');
+          const n = report(data).students.filter((t) => t.remaining > 0).length;
+          setNotice(
+            'Payments saved. ' +
+              n +
+              (n === 1 ? ' student still has' : ' students still have') +
+              ' an outstanding balance on posted tuition.',
+          );
+        } else if (action !== 'state') setNotice('Saved. Totals updated.');
       }
     } catch (e) {
       setError((e as Error).message);
@@ -261,7 +289,7 @@ export default function BillingAdmin({
     <fieldset className="billing" disabled={busy}>
       <div className="bar">
         <label>
-          Reporting month · Pacific
+          {monthTitle(month)} · Pacific
           <input
             type="month"
             min="2000-01"
@@ -282,17 +310,14 @@ export default function BillingAdmin({
             key={label}
             aria-pressed={i === tab}
             onClick={() => {
-              if (tab !== i && discard()) {
-                setPayerStudent('');
-                setTab(i);
-              }
+              if (tab !== i) go(i);
             }}
           >
             {label}
           </button>
         ))}
       </div>
-      {r && !r.complete && (
+      {tab === 6 && r && !r.complete && (
         <p className="rounded-xl bg-amber-50 p-3 text-amber-900">
           Incomplete reconciliation · {r.accounts.filter((a) => a.activity === 'missing').length} missing exports ·{' '}
           {r.issues.length} unresolved · {r.holds.length} attendance checks. Recorded balances may change.
@@ -306,20 +331,24 @@ export default function BillingAdmin({
             (error ? 'text-red-800' : 'text-slate-800')
           }
         >
-          {busy ? 'Working…' : error || notice || 'Unsaved edits'}
+          {busy ? 'Working…' : error || notice || 'Unsaved changes in ' + tabs[tab]}
         </div>
       )}
       {context && (
         <Context.Provider value={context}>
           <div key={generation + '-' + tab} className="space-y-4">
             {tab === 0 ? (
+              <Monthly go={go} />
+            ) : tab === 2 ? (
+              <Import />
+            ) : tab === 6 ? (
               <Overview />
             ) : tab === 1 ? (
-              <Students payerStudent={payerStudent} />
+              <Students payerStudent={payerStudent} initial={target} />
             ) : tab === 3 ? (
               <PayerMapping />
             ) : (
-              <Activity review={tab === 2} />
+              <Activity review={tab === 4} initial={target} />
             )}
           </div>
         </Context.Provider>

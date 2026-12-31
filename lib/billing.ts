@@ -18,6 +18,7 @@ export const fields = [
   'net',
 ] as const;
 export type Mapping = {
+  headers?: string[];
   columns: Partial<Record<(typeof fields)[number], string>>;
   order: 'ISO' | 'MDY' | 'DMY';
   zone: string;
@@ -26,6 +27,8 @@ export type Mapping = {
   feeSigned: boolean;
 };
 export type Student = {
+  default_rate?: number;
+  has_enrollments?: boolean;
   id: string;
   name: string;
   status: string;
@@ -96,6 +99,7 @@ export type State = {
     student: string;
     household: string;
     enabled: boolean;
+    inferred?: boolean;
     starts: string | null;
     ends: string | null;
     pauses: string[];
@@ -237,7 +241,7 @@ export function proposedRecipients(s: State) {
     const candidates = lookup(p);
     if (candidates.length !== 1 || !candidates[0].reasons.some((k) => k === 'phone' || k === 'email')) return [];
     const { student, reasons } = candidates[0];
-    const household = s.profiles.find((x) => x.student === student)?.household;
+    const household = s.profiles.find((x) => x.student === student)?.household || undefined;
     if (matches(s, p).some((h) => h !== household)) return [];
     return [{ receipt: p.id, recipient: student, reasons, household, p }];
   });
@@ -444,4 +448,96 @@ export function previewTotals(rows: PreviewRow[]) {
     groups.set(label, group);
   }
   return Array.from(groups);
+}
+
+export function monthTitle(month: string) {
+  return new Date(month + '-01T12:00:00Z').toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+export function tuitionHint(memo: string, received: string) {
+  const tokens = [
+    ...memo
+      .toLowerCase()
+      .matchAll(
+        /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/g,
+      ),
+  ];
+  const years = [...new Set(memo.match(/\b20\d{2}\b/g) || [])];
+  if (!tokens.length) return '';
+  if (tokens.length !== 1 || years.length > 1) return 'Check months';
+  const index = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(tokens[0][1].slice(0, 3)) + 1;
+  const difference = index - Number(received.slice(5, 7));
+  const year = years[0] || String(Number(received.slice(0, 4)) + (difference > 6 ? -1 : difference < -6 ? 1 : 0));
+  return year + '-' + String(index).padStart(2, '0');
+}
+export function monthlyStudents(s: State, r = report(s)) {
+  const { month } = s;
+  return r.students.flatMap((t) => {
+    const p = t.profile,
+      c = r.charges.find((x) => x.category === 'tuition' && x.student === t.id);
+    const quote = s.quote.find((x) => x.student === t.id);
+    const linked = r.receipts.filter((x) => x.recipient === t.id && r.available(x) > 0);
+    const outside = (p?.starts && p.starts > month) || (p?.ends && p.ends < month);
+    if (
+      !c &&
+      !quote &&
+      !linked.length &&
+      (outside || (!p && !t.classes.length && (t.has_enrollments || t.status !== 'active')))
+    )
+      return [];
+    const amount = c ? t.amount : quote ? quote.rate - quote.discount : null;
+    const balance = amount === null ? null : amount - t.allocated;
+    const extra = linked.reduce((v, x) => v + r.available(x), 0);
+    const status = c
+      ? !amount
+        ? 'Waived'
+        : !balance
+          ? extra
+            ? 'Credit'
+            : 'Paid'
+          : t.allocated
+            ? 'Partially paid'
+            : 'Unpaid'
+      : p?.pauses.includes(month)
+        ? 'Paused'
+        : p?.holds.includes(month)
+          ? 'Review'
+          : quote
+            ? 'Ready to post'
+            : p && !p.enabled
+              ? 'Disabled'
+              : outside
+                ? 'Outside term'
+                : 'Set up tuition';
+    const contacts = s.payerLinks
+      .filter((l) => l.student === t.id)
+      .map((l) => s.payers.find((x) => x.id === l.payer)!);
+    const studentCharges = new Set(s.charges.filter((c) => c.student === t.id).map((c) => c.id));
+    const paidBy = new Set(s.allocations.filter((a) => studentCharges.has(a.charge)).map((a) => a.receipt));
+    const search = normalize(
+      [
+        t.name,
+        ...(t.contacts || []).map((x) => x.name),
+        p?.household,
+        ...contacts.flatMap((x) => [x.name, ...x.aliases]),
+        ...(s.households.find((h) => h.household === p?.household)?.aliases || []),
+        ...s.receipts.filter((x) => x.recipient === t.id || paidBy.has(x.id)).map((x) => x.payer),
+      ].join(' '),
+    );
+    return [
+      {
+        ...t,
+        amount,
+        balance,
+        status,
+        search,
+        extra,
+        charge: c,
+        attention: !!balance || !!extra || ['Review', 'Ready to post', 'Set up tuition'].includes(status),
+      },
+    ];
+  });
 }

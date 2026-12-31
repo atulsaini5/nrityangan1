@@ -4,7 +4,7 @@ import { BillingContacts } from './Payers';
 import { cents, dollars } from '../../lib/billing';
 import { Allocations, lines, name, useForm, useLedger } from './Workspace';
 
-function Editor({ student, payers }: { student: string; payers: boolean }) {
+export function Editor({ student, payers }: { student: string; payers: boolean }) {
   const { s, r, download, discard } = useLedger(),
     form = useForm();
   const [mode, select] = useState(payers ? 'Billing contacts & payers' : 'Profile');
@@ -39,8 +39,8 @@ function Editor({ student, payers }: { student: string; payers: boolean }) {
             holds: lines(f.holds),
             enabled: !!f.enabled,
             notes: f.notes,
-            ...(f.effective || f.rate || f.discount
-              ? { effective: f.effective, rate: cents(f.rate), discount: cents(f.discount || '0') }
+            ...(f.effective || (f.starts && f.rate) || f.discount
+              ? { effective: f.effective || f.starts, rate: cents(f.rate), discount: cents(f.discount || '0') }
               : {}),
           }))}
         >
@@ -54,13 +54,16 @@ function Editor({ student, payers }: { student: string; payers: boolean }) {
             Enable tuition for this student
           </label>
           <p>
-            Unsure when tuition started? Save a household with billing off. Use Review for uncertain months and
-            Paused for confirmed breaks. Neither generates charges. Existing charges stay posted.
+            {p?.inferred
+              ? 'Start suggested from the first linked payment. Saving this profile confirms the date. '
+              : ''}
+            Use Review for uncertain months and Paused for confirmed breaks. Neither generates charges. Existing
+            charges stay posted.
           </p>
           <div className="fields">
             <label>
               Household · choose or create
-              <input list="households" name="household" required defaultValue={p?.household} />
+              <input list="households" name="household" required defaultValue={p?.household || name(s, student)} />
             </label>
             <datalist id="households">
               {s.households.map((h) => (
@@ -95,17 +98,24 @@ function Editor({ student, payers }: { student: string; payers: boolean }) {
             </p>
           ))}
           <p>
-            Enter an initial rate effective by the first month. To waive tuition, discount the full rate. A new
-            rate replaces the same effective month and leaves posted charges intact.
+            Leave the effective month blank to start the rate in the first month. To waive tuition, discount the
+            full rate. A new rate replaces the same effective month and leaves posted charges intact.
           </p>
           <div className="fields">
             <label>
               Effective month
-              <input type="month" name="effective" required={enabled && !rates.length} />
+              <input type="month" name="effective" />
             </label>
             <label>
               Monthly tuition (USD)
-              <input inputMode="decimal" name="rate" required={enabled && !rates.length} />
+              <input
+                inputMode="decimal"
+                name="rate"
+                defaultValue={
+                  !rates.length ? (s.students.find((x) => x.id === student)?.default_rate ?? 15000) / 100 : ''
+                }
+                required={enabled && !rates.length}
+              />
             </label>
             <label>
               Monthly discount (USD)
@@ -197,10 +207,10 @@ function Editor({ student, payers }: { student: string; payers: boolean }) {
     </section>
   );
 }
-export default function Students({ payerStudent }: { payerStudent: string }) {
+export default function Students({ payerStudent, initial = '' }: { payerStudent: string; initial?: string }) {
   const { s, r, discard } = useLedger();
   const [annual, toggle] = useState(false);
-  const [student, setStudent] = useState(payerStudent),
+  const [student, setStudent] = useState(payerStudent || initial),
     [q, search] = useState(''),
     [status, setStatus] = useState(''),
     [session, setClass] = useState('');
