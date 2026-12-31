@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import PaymentYear from './PaymentYear';
 import { cents, dollars } from '../../lib/billing';
 import { Allocations, lines, name, useForm, useLedger } from './Workspace';
 
@@ -7,6 +8,7 @@ function Editor({ student }: { student: string }) {
     form = useForm();
   const [mode, select] = useState('Profile');
   const p = s.profiles.find((x) => x.student === student);
+  const [enabled, setEnabled] = useState(!!p?.enabled);
   const h = s.households.find((x) => x.household === p?.household);
   const rates = s.rates.filter((x) => x.student === student);
   return (
@@ -33,6 +35,7 @@ function Editor({ student }: { student: string }) {
             starts: f.starts,
             ends: f.ends,
             pauses: lines(f.pauses),
+            holds: lines(f.holds),
             enabled: !!f.enabled,
             notes: f.notes,
             ...(f.effective || f.rate || f.discount
@@ -41,8 +44,18 @@ function Editor({ student }: { student: string }) {
           }))}
         >
           <label>
-            <input type="checkbox" name="enabled" defaultChecked={p?.enabled} /> Enable tuition for this student
+            <input
+              type="checkbox"
+              name="enabled"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />{' '}
+            Enable tuition for this student
           </label>
+          <p>
+            Unsure when tuition started? Save a household with billing off. Use Review for uncertain months and
+            Paused for confirmed breaks. Neither generates charges. Existing charges stay posted.
+          </p>
           <div className="fields">
             <label>
               Household · choose or create
@@ -55,7 +68,7 @@ function Editor({ student }: { student: string }) {
             </datalist>
             <label>
               First month
-              <input type="month" name="starts" required defaultValue={p?.starts} />
+              <input type="month" name="starts" required={enabled} defaultValue={p?.starts || ''} />
             </label>
             <label>
               Last month (inclusive)
@@ -64,6 +77,10 @@ function Editor({ student }: { student: string }) {
             <label>
               Paused months · comma separated
               <input name="pauses" placeholder="YYYY-MM, YYYY-MM" defaultValue={p?.pauses.join(', ')} />
+            </label>
+            <label>
+              Review months · comma separated
+              <input name="holds" placeholder="YYYY-MM, YYYY-MM" defaultValue={p?.holds.join(', ')} />
             </label>
             <label>
               Notes
@@ -83,11 +100,11 @@ function Editor({ student }: { student: string }) {
           <div className="fields">
             <label>
               Effective month
-              <input type="month" name="effective" required={!p} />
+              <input type="month" name="effective" required={enabled && !rates.length} />
             </label>
             <label>
               Monthly tuition (USD)
-              <input inputMode="decimal" name="rate" required={!p} />
+              <input inputMode="decimal" name="rate" required={enabled && !rates.length} />
             </label>
             <label>
               Monthly discount (USD)
@@ -154,6 +171,14 @@ function Editor({ student }: { student: string }) {
       {mode === 'History' && (
         <>
           <button onClick={() => download('student', student)}>Student history CSV</button>
+          <h3>Matched receipts still awaiting allocation</h3>
+          {s.receipts
+            .filter((x) => x.recipient === student && r.available(x))
+            .map((x) => (
+              <p key={x.id}>
+                {x.received} · {x.source} · {x.payer} · {dollars(r.available(x))}
+              </p>
+            ))}
           <h3>All charges</h3>
           {s.charges
             .filter((c) => c.student === student)
@@ -172,6 +197,7 @@ function Editor({ student }: { student: string }) {
 }
 export default function Students() {
   const { s, r, discard } = useLedger();
+  const [annual, toggle] = useState(false);
   const [student, setStudent] = useState(''),
     [q, search] = useState(''),
     [status, setStatus] = useState(''),
@@ -200,7 +226,7 @@ export default function Students() {
             </select>
           </label>
           <label>
-            Recorded status
+            Status for {s.month}
             <select value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">All statuses</option>
               {['Paid', 'Partial', 'Unpaid', 'Credit', 'Waived', 'Not billed'].map((v) => (
@@ -209,30 +235,53 @@ export default function Students() {
             </select>
           </label>
         </div>
-        <p>Posted tuition for {s.month}. Shared credit covers all months and is available once per household.</p>
-        <div className="max-h-80 overflow-auto">
-          {visible.map((x) => (
-            <div key={x.id} className="entry">
-              <button
-                aria-pressed={student === x.id}
-                onClick={() => {
-                  if (student !== x.id && discard()) setStudent(x.id);
-                }}
-              >
-                {name(s, x.id)} · {x.statusLabel}
-              </button>
-              <p>
-                {x.profile?.household || 'No profile'} · {x.status} · {x.profile?.enabled ? 'Enabled' : 'Disabled'}{' '}
-                {x.profile && s.households.find((h) => h.household === x.profile?.household)?.aliases.join(', ')}
-              </p>
-              <p>
-                Expected {dollars(x.amount)} · Allocated {dollars(x.allocated)} · Balance {dollars(x.remaining)} ·
-                Shared credit {dollars(x.householdCredit)}
-              </p>
-            </div>
-          ))}
-          {!visible.length && <p>No matching students.</p>}
+        <div className="bar">
+          <button aria-pressed={!annual} onClick={() => toggle(false)}>
+            Month list
+          </button>
+          <button aria-pressed={annual} onClick={() => toggle(true)}>
+            Year view
+          </button>
         </div>
+        {annual ? (
+          <PaymentYear
+            visible={new Set(visible.map((x) => x.id))}
+            choose={(id) => {
+              if (id === student || discard()) setStudent(id);
+            }}
+          />
+        ) : (
+          <>
+            <p>
+              Posted tuition for {s.month}. Shared credit covers all months and is available once per household.
+            </p>
+            <div className="max-h-80 overflow-auto">
+              {visible.map((x) => (
+                <div key={x.id} className="entry">
+                  <button
+                    aria-pressed={student === x.id}
+                    onClick={() => {
+                      if (student !== x.id && discard()) setStudent(x.id);
+                    }}
+                  >
+                    {name(s, x.id)} · {x.statusLabel}
+                  </button>
+                  <p>
+                    {x.profile?.household || 'No profile'} · {x.status} ·{' '}
+                    {x.profile?.enabled ? 'Enabled' : 'Disabled'}{' '}
+                    {x.profile &&
+                      s.households.find((h) => h.household === x.profile?.household)?.aliases.join(', ')}
+                  </p>
+                  <p>
+                    Expected {dollars(x.amount)} · Allocated {dollars(x.allocated)} · Balance{' '}
+                    {dollars(x.remaining)} · Shared credit {dollars(x.householdCredit)}
+                  </p>
+                </div>
+              ))}
+              {!visible.length && <p>No matching students.</p>}
+            </div>
+          </>
+        )}
       </section>
       {student ? <Editor key={student} student={student} /> : <p>Select a student to open settings or history.</p>}
     </>

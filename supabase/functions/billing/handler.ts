@@ -1,4 +1,12 @@
-import { report, sources, dollars, type State, type Receipt, type Charge } from '../../../lib/billing.ts';
+import {
+  report,
+  sources,
+  dollars,
+  proposedRecipients,
+  type State,
+  type Receipt,
+  type Charge,
+} from '../../../lib/billing.ts';
 import { parseImport } from './csv.ts';
 
 export function csvCell(value: unknown) {
@@ -23,6 +31,7 @@ export function exportCsv(s: State, mode: string, student?: string) {
       ),
       ...r.accounts.map((a) => [a.source, a.account, a.activity]),
       ['Unresolved', r.issues.length],
+      ['Enrollment months under review', r.holds.length],
       [],
     );
   }
@@ -33,6 +42,7 @@ export function exportCsv(s: State, mode: string, student?: string) {
     p.external,
     p.payer,
     p.household,
+    s.students.find((x) => x.id === p.recipient)?.name,
     p.kind,
     p.status,
     p.currency,
@@ -52,6 +62,7 @@ export function exportCsv(s: State, mode: string, student?: string) {
         'Reference',
         'Payer',
         'Household',
+        'Recipient of unallocated funds',
         'Kind',
         'Status',
         'Currency',
@@ -63,6 +74,15 @@ export function exportCsv(s: State, mode: string, student?: string) {
         'Reason',
       ],
       ...(mode === 'month' ? [...new Set([...r.receipts, ...r.issues])] : s.receipts).map(receipt),
+      [],
+    );
+  }
+  if (mode === 'student' && student) {
+    rows.push(
+      ['Received', 'Source', 'Payer', 'Matched, still unallocated'],
+      ...s.receipts
+        .filter((p) => p.recipient === student && r.available(p) > 0)
+        .map((p) => [p.received, p.source, p.payer, dollars(r.available(p))]),
       [],
     );
   }
@@ -150,6 +170,7 @@ const actions = [
   'charge',
   'manual',
   'match',
+  'match_many',
   'classify',
   'allocate',
   'refund',
@@ -271,6 +292,22 @@ export function createBillingHandler(deps: Dependencies) {
           (body.fee != null && (!Number.isInteger(body.fee) || body.fee < 0 || body.fee > body.gross)))
       )
         return fail('Check date, payment method, payer and amounts.');
+      if (action === 'match_many') {
+        const proposals = proposedRecipients(await read());
+        if (
+          !Array.isArray(body.items) ||
+          !body.items.length ||
+          body.items.length > 500 ||
+          body.items.some(
+            (item: { receipt: string; recipient: string; household?: string }) =>
+              !proposals.some(
+                (p) =>
+                  p.receipt === item?.receipt && p.recipient === item.recipient && p.household === item.household,
+              ),
+          )
+        )
+          return fail('Contact matches changed. Refresh and review again.', 409);
+      }
       if (action === 'allocate' && (!Array.isArray(body.items) || !body.items.length || body.items.length > 500))
         return fail('Choose allocations.');
       if (action === 'finalize') {

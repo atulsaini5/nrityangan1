@@ -17,7 +17,7 @@ async function moduleURL(file, imports = {}) {
   );
 }
 const model = await moduleURL('lib/billing.ts');
-const { report, cents, matches } = await import(model);
+const { report, cents, matches, contactIndex, proposedRecipients, studentYear } = await import(model);
 const imports = { '../../../lib/billing.ts': model };
 const parser = await moduleURL('supabase/functions/billing/csv.ts', imports);
 const { parseImport } = await import(parser);
@@ -121,6 +121,16 @@ test('private atomic ledger and end-to-end shared admin workflow', async () => {
     const [{ id: a }, { id: b }] = (
       await db.query("insert into students(display_name) values('One'),('Two') returning id")
     ).rows;
+    await db.query(
+      "update students set contact_name='Test Parent',contact_phone='+14255550101' where id in ($1,$2)",
+      [a, b],
+    );
+    await db.query(
+      `insert into enrollment_requests(request_key,student_name,contact_name,relationship,email,student_id,status,academic_year,token_hash,fingerprint,consent_version,adult_attestation_text,source_url,network_hash)
+      select gen_random_uuid(),'One','Prior contact','parent_guardian',label||'@example.test',$1,label,'2026-27',label,'synthetic','v1','test','https://example.test/enroll','synthetic'
+      from unnest(array['approved','declined','pending']) label`,
+      [a],
+    );
     const tables = (
       await db.query(
         "select tablename,rowsecurity from pg_tables where schemaname='public' and tablename like 'billing_%'",
@@ -165,6 +175,23 @@ test('private atomic ledger and end-to-end shared admin workflow', async () => {
     await save('state');
     assert.equal(s.students.length, 4);
     assert.equal(report(s).complete, false);
+    const lookup = contactIndex(s);
+    assert.equal(lookup({ payer: ' test   PARENT ' }).length, 2);
+    assert.equal(lookup({ identifier: '(425) 555-0101' }).length, 2);
+    assert.equal(lookup({ identifier: 'declined@example.test' }).length, 0);
+    assert.equal(lookup({ identifier: 'pending@example.test' }).length, 0);
+    assert.deepEqual(lookup({ identifier: 'APPROVED@Example.test' }), [{ student: a, reasons: ['email'] }]);
+    assert.deepEqual(lookup({ payer: 'One' }), []);
+    const cell = (student, index) =>
+      studentYear(s, report(s), '2026').find((row) => row.student.id === student).cells[index];
+    await save('profile', { student: a, household: 'Family', enabled: false, starts: '', holds: ['2026-05'] });
+    assert.equal(s.quote.length, 0);
+    assert.equal(cell(a, 0).status, 'Unknown');
+    assert.equal(cell(a, 4).status, 'Review');
+    assert.equal(
+      (await call('profile', { student: a, household: 'Family', enabled: true, starts: '' })).status,
+      400,
+    );
     const setup = {
       household: 'Family',
       enabled: true,
@@ -176,7 +203,19 @@ test('private atomic ledger and end-to-end shared admin workflow', async () => {
     };
     assert.equal((await call('profile', { ...setup, student: g })).status, 400);
     for (const student of [a, b]) await save('profile', { ...setup, student });
-    await save('profile', { ...setup, student: a, effective: feb, rate: 15000, discount: 2500 });
+    await save('profile', {
+      ...setup,
+      student: a,
+      effective: feb,
+      rate: 15000,
+      discount: 2500,
+      holds: ['2026-05'],
+    });
+    await save('state', { month: '2026-05' });
+    assert.equal(report(s).holds.length, 1);
+    assert.ok(!s.quote.some((x) => x.student === a));
+    assert.equal(cell(a, 2).status, 'Paused');
+    await save('state', { month: jan });
     await save('generate', { quote: s.quote, due_on: '2026-01-12' });
     await save('generate', { quote: s.quote });
     assert.equal(s.charges.length, 2);
@@ -232,6 +271,9 @@ test('private atomic ledger and end-to-end shared admin workflow', async () => {
     assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
     await save('state', { month: jan });
     assert.equal(report(s).students.find((x) => x.id === a).remaining, 2500);
+    assert.equal(cell(a, 0).status, 'Partial');
+    assert.equal(cell(a, 0).paid, 10000);
+    assert.equal(cell(a, 1).received, 10000);
     assert.equal((await call('allocate', { items: [line(first, b, 1000), line(first, b, 2000)] })).status, 400);
     await save('state');
     assert.equal(s.allocations.length, 1);
@@ -284,6 +326,7 @@ test('private atomic ledger and end-to-end shared admin workflow', async () => {
     assert.equal(report(s).gross, 50000);
     await save('state', { month: feb });
     assert.equal(report(s).refunds, 12500);
+    assert.equal(cell(a, 1).received, 0);
     assert.equal(report(s).net, -400);
     const history = await (await call('export', { mode: 'student', student: a })).text();
     assert.match(history, /Refund or reversal/);
@@ -310,6 +353,23 @@ test('private atomic ledger and end-to-end shared admin workflow', async () => {
     await save('allocate', { items: [allocation] });
     await save('allocate', { items: [{ ...allocation, cents: -2500 }], reason: 'Mistaken allocation' });
     assert.equal(report(s).unassigned, 2500);
+    await upload(
+      'Date,Type,Status,Name,Sender Email,Sender Phone,Amount,Currency,Transaction ID\n2026-04-05,Payment,Completed,Other,approved@example.test,,25,USD,h1\n2026-04-06,Payment,Completed,Other,,425-555-0101,25,USD,h2\n2026-04-07,Payment,Completed,Prior contact,,,25,USD,h3',
+    );
+    const candidates = proposedRecipients(s);
+    assert.equal(candidates.length, 1);
+    const { receipt, recipient, household } = candidates[0];
+    assert.equal(recipient, a);
+    assert.equal(household, 'Family');
+    assert.equal((await call('match_many', { items: [{ receipt, recipient: b, household }] })).status, 409);
+    await save('match_many', { items: [{ receipt, recipient, household }] });
+    assert.equal(cell(a, 3).received, 2500);
+    assert.equal(cell(b, 3).received, 0);
+    assert.equal(cell(a, 3).paid, 0);
+    assert.equal(report(s).credit, 2500);
+    await save('allocate', { items: [{ receipt, charge: opening, cents: 1000 }] });
+    assert.equal(cell(a, 3).received, 2500);
+    assert.equal(report(s).credit, 1500);
     await db.exec('reset role');
     assert.deepEqual((await db.query("select recital_agenda('2026') agenda")).rows[0].agenda, before);
     assert.ok(!JSON.stringify((await db.query('select student_detail($1) student', [a])).rows).includes('Family'));

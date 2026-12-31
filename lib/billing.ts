@@ -7,6 +7,8 @@ export const fields = [
   'related',
   'payer',
   'identifier',
+  'email',
+  'phone',
   'memo',
   'type',
   'status',
@@ -23,7 +25,14 @@ export type Mapping = {
   posted: boolean;
   feeSigned: boolean;
 };
-export type Student = { id: string; name: string; status: string; level: string; classes: string[] };
+export type Student = {
+  id: string;
+  name: string;
+  status: string;
+  level: string;
+  classes: string[];
+  contacts: { name: string; email: string; phone: string }[] | null;
+};
 export type Quote = { student: string; rate: number; discount: number };
 export type Charge = Quote & {
   id: string;
@@ -42,6 +51,8 @@ export type Payment = {
   related: string;
   payer: string;
   identifier: string;
+  email: string | null;
+  phone: string | null;
   memo: string;
   type: string;
   status: string;
@@ -60,6 +71,7 @@ export type Receipt = Payment &
     batch: string | null;
     line: number | null;
     household: string | null;
+    recipient: string | null;
     linked: string | null;
   };
 export type PreviewRow = Payment & { line: number; decision: string; raw: string[] };
@@ -72,9 +84,10 @@ export type State = {
     student: string;
     household: string;
     enabled: boolean;
-    starts: string;
+    starts: string | null;
     ends: string | null;
     pauses: string[];
+    holds: string[];
     notes: string;
   }[];
   households: { household: string; aliases: string[] }[];
@@ -113,10 +126,74 @@ export function dollars(value: number | null) {
 }
 export const funded = (r: Receipt) => r.kind === 'payment' && r.status === 'completed';
 export const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+function contactKey(value: string) {
+  const key = normalize(value);
+  if (/^\+?[\d ()\-\.]+$/.test(key)) {
+    const digits = key.replace(/\D/g, '');
+    if (/^(1)?\d{10}$/.test(digits) && (!key.startsWith('+') || digits.length === 11))
+      return '+1' + digits.slice(-10);
+    if (/^\+[1-9]/.test(key) && digits.length >= 8 && digits.length <= 15) return '+' + digits;
+  }
+  return key;
+}
+// Only linked, approved enrollments and the current private contact participate.
+// Student aliases and free-form memo text are deliberately absent.
+export function contactIndex(s: State) {
+  const index = new Map<string, Set<string>>();
+  for (const student of s.students)
+    for (const c of student.contacts || []) {
+      for (const value of [c.name, c.email, c.phone]) {
+        const key = contactKey(value);
+        if (!key) continue;
+        if (!index.has(key)) index.set(key, new Set());
+        index.get(key)!.add(student.id);
+      }
+    }
+  return (p: Receipt) => {
+    const result = new Map<string, Set<string>>();
+    for (const v of [p.payer, p.identifier, p.email, p.phone]) {
+      if (!v) continue;
+      const key = contactKey(v);
+      const reason = /^\+\d{8,15}$/.test(key)
+        ? 'phone'
+        : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key)
+          ? 'email'
+          : 'name';
+      for (const id of index.get(key) || []) {
+        if (!result.has(id)) result.set(id, new Set());
+        result.get(id)!.add(reason);
+      }
+    }
+    return Array.from(result, ([student, reasons]) => ({ student, reasons: [...reasons] }));
+  };
+}
+export function proposedRecipients(s: State) {
+  const lookup = contactIndex(s);
+  const used = new Set(s.allocations.map((a) => a.receipt));
+  const closed = new Set(s.periods.filter((x) => x.finalized).map((x) => x.month));
+  return s.receipts.flatMap((p) => {
+    if (
+      !funded(p) ||
+      p.recipient ||
+      p.household ||
+      used.has(p.id) ||
+      closed.has(p.received!.slice(0, 7)) ||
+      s.batches.some((b) => b.id === p.batch && closed.has(b.month)) ||
+      s.receipts.some((x) => x.linked === p.id)
+    )
+      return [];
+    const candidates = lookup(p);
+    if (candidates.length !== 1 || !candidates[0].reasons.some((k) => k === 'phone' || k === 'email')) return [];
+    const { student, reasons } = candidates[0];
+    const household = s.profiles.find((x) => x.student === student)?.household;
+    if (matches(s, p).some((h) => h !== household)) return [];
+    return [{ receipt: p.id, recipient: student, reasons, household, p }];
+  });
+}
 export function matches(state: State, r: Receipt) {
-  const keys = [r.identifier, r.payer].filter(Boolean).map(normalize);
+  const keys = [r.identifier, r.payer, r.email, r.phone].filter((x): x is string => !!x).map(contactKey);
   return state.households
-    .filter((h) => h.aliases.some((alias) => keys.includes(normalize(alias))))
+    .filter((h) => h.aliases.some((alias) => keys.includes(contactKey(alias))))
     .map((h) => h.household);
 }
 export function report(s: State) {
@@ -166,7 +243,8 @@ export function report(s: State) {
       unresolved(r) &&
       (r.received?.slice(0, 7) === month || s.batches.some((b) => b.id === r.batch && b.month === month)),
   );
-  const complete = !issues.length && !accounts.some((a) => a.activity === 'missing');
+  const holds = s.profiles.filter((p) => p.holds.includes(month));
+  const complete = !holds.length && !issues.length && !accounts.some((a) => a.activity === 'missing');
   const balance = (list: Charge[]) => list.reduce((v, c) => v + due(c), 0);
   const expected = tuition.reduce((v, c) => v + c.rate - c.discount, 0);
   const outstanding = balance(tuition);
@@ -207,11 +285,12 @@ export function report(s: State) {
   });
   // Only explicit receipt matches qualify. Exclude competing receipts and other open months.
   const candidates = s.receipts.flatMap((r) => {
-    if (!r.household || !available(r) || available(r) !== r.gross) return [];
+    if (!r.household || !available(r) || available(r) !== r.gross || r.received?.slice(0, 7) !== month) return [];
     const open = s.charges.filter(
       (c) => due(c) > 0 && s.profiles.some((p) => p.student === c.student && p.household === r.household),
     );
     return open.length === 1 &&
+      (!r.recipient || r.recipient === open[0].student) &&
       open[0].month === month &&
       open[0].category === 'tuition' &&
       due(open[0]) === available(r)
@@ -221,6 +300,7 @@ export function report(s: State) {
   const suggestions = candidates.filter((a) => candidates.filter((b) => b.charge === a.charge).length === 1);
   return {
     accounts,
+    holds,
     issues,
     complete,
     unresolved,
@@ -241,6 +321,53 @@ export function report(s: State) {
     available,
     suggestions,
   };
+}
+export function studentYear(s: State, r: ReturnType<typeof report>, year: string) {
+  const receipts = new Map(s.receipts.map((p) => [p.id, p]));
+  const charges = new Map(s.charges.map((c) => [c.id, c]));
+  const totals = new Map<string, number>();
+  function add(id: string, p: Receipt, cents: number) {
+    const key = id + p.received!.slice(0, 7);
+    totals.set(key, (totals.get(key) || 0) + cents);
+  }
+  // Allocations determine each child's share. Only the remainder follows the
+  // manually confirmed recipient. Household-only credits are never repeated.
+  for (const a of s.allocations) add(charges.get(a.charge)!.student, receipts.get(a.receipt)!, a.cents);
+  for (const p of s.receipts) if (p.recipient && r.available(p)) add(p.recipient, p, r.available(p));
+  const tuition = new Map(s.charges.filter((c) => c.category === 'tuition').map((c) => [c.student + c.month, c]));
+  const months = Array.from({ length: 12 }, (_, i) => year + '-' + String(i + 1).padStart(2, '0'));
+  return r.students.map((student) => {
+    const p = student.profile;
+    const cells = months.map((month) => {
+      const key = student.id + month;
+      const c = tuition.get(key);
+      const paid = c ? r.paid(c) : 0;
+      const due = c ? r.due(c) : 0;
+      const status = c
+        ? due
+          ? paid
+            ? 'Partial'
+            : 'Open'
+          : paid
+            ? 'Paid'
+            : 'Waived'
+        : p?.holds.includes(month)
+          ? 'Review'
+          : p?.pauses.includes(month)
+            ? 'Paused'
+            : !p?.starts
+              ? 'Unknown'
+              : month < p.starts
+                ? 'Before'
+                : p.ends && month > p.ends
+                  ? 'Ended'
+                  : !p.enabled || student.status !== 'active'
+                    ? 'Off'
+                    : 'Unposted';
+      return { month, paid, due, status, received: totals.get(key) || 0 };
+    });
+    return { student, cells };
+  });
 }
 export function previewTotals(rows: PreviewRow[]) {
   const groups = new Map<string, { count: number; amount: number; unknown: number }>();

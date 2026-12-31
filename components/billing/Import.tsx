@@ -176,8 +176,8 @@ export default function Import() {
                   Row {row.line} · {row.decision} · {row.kind} · {row.status}
                 </strong>
                 <p>
-                  {row.original} {row.zone} → {row.received || 'Check date'} · {row.payer} {row.identifier} ·{' '}
-                  {row.memo}
+                  {row.original} {row.zone} → {row.received || 'Check date'} · {row.payer}{' '}
+                  {[...new Set([row.identifier, row.email, row.phone].filter(Boolean))].join(' · ')} · {row.memo}
                 </p>
                 <p>
                   {row.currency} ·{' '}

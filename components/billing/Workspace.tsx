@@ -29,7 +29,9 @@ export const name = (s: State, id: string) => {
 export const chargeName = (s: State, c: Charge) =>
   [name(s, c.student), c.month, c.category, c.notes].filter(Boolean).join(' · ');
 export const receiptName = (p: Receipt) =>
-  [p.received, p.payer || p.identifier, p.source, p.account, dollars(p.gross), p.memo].filter(Boolean).join(' · ');
+  [p.received, p.payer || p.identifier || p.email || p.phone, p.source, p.account, dollars(p.gross), p.memo]
+    .filter(Boolean)
+    .join(' · ');
 export function useForm() {
   const { save, error, dirty } = useLedger();
   return (action: string, build: (fields: Record<string, string>) => Payload, confirm?: string) => ({

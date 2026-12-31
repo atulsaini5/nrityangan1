@@ -124,6 +124,11 @@ function Overview() {
           </div>
         ))}
         <p>{r.issues.length} unresolved items. Use Import and review to resolve activity or confirm coverage.</p>
+        {!!r.holds.length && (
+          <p>
+            Confirm attendance in Students before closing · {r.holds.map((p) => name(s, p.student)).join(', ')}
+          </p>
+        )}
         {period && (
           <p>
             Last {period.finalized ? 'finalization' : 'reopening'} reason · {period.reason}
@@ -267,7 +272,7 @@ export default function BillingAdmin({ accessCode, active }: { accessCode: strin
       {r && !r.complete && (
         <p className="rounded-xl bg-amber-50 p-3 text-amber-900">
           Incomplete reconciliation · {r.accounts.filter((a) => a.activity === 'missing').length} missing exports ·{' '}
-          {r.issues.length} unresolved. Recorded balances may change.
+          {r.issues.length} unresolved · {r.holds.length} attendance checks. Recorded balances may change.
         </p>
       )}
       {(busy || error || dirty || notice) && (

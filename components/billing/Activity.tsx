@@ -1,6 +1,14 @@
 import { useState } from 'react';
-import { cents, dollars, funded, matches, type Receipt } from '../../lib/billing';
-import { Allocations, chargeName, Household, receiptName, useForm, useLedger } from './Workspace';
+import {
+  cents,
+  dollars,
+  funded,
+  matches,
+  contactIndex,
+  proposedRecipients,
+  type Receipt,
+} from '../../lib/billing';
+import { Allocations, chargeName, Household, receiptName, useForm, useLedger, name } from './Workspace';
 import Import from './Import';
 
 function Manual() {
@@ -116,6 +124,20 @@ function Editor({ p }: { p: Receipt }) {
     form = useForm();
   const [mode, setMode] = useState('Details');
   const candidates = matches(s, p);
+  const contacts = contactIndex(s)(p);
+  const contactList = contacts.length > 0 && (
+    <div>
+      <h3>Enrollment and student contact suggestions</h3>
+      {contacts.map((x) => (
+        <p key={x.student}>
+          {name(s, x.student)} · Exact {x.reasons.join(' and ')} match
+        </p>
+      ))}
+      {contacts.length > 1 && (
+        <p>Shared or conflicting details. Confirm the child or leave the amount at household level.</p>
+      )}
+    </div>
+  );
   const originals = s.receipts.filter((x) => funded(x) && x.gross! >= -p.gross!);
   const suggested = originals.find(
     (x) => p.related && x.external === p.related && x.source === p.source && x.account === p.account,
@@ -128,7 +150,7 @@ function Editor({ p }: { p: Receipt }) {
     .filter((x) => x.total > 0);
   const actions = [
     'Details',
-    ...(p.kind === 'payment' ? ['Match household'] : []),
+    ...(funded(p) ? ['Match household'] : []),
     ...(r.available(p) ? ['Allocate'] : []),
     ...(applied.length ? ['Correct allocation'] : []),
     ...(p.kind === 'refund' && !p.linked && p.status === 'completed' ? ['Link refund'] : []),
@@ -152,7 +174,8 @@ function Editor({ p }: { p: Receipt }) {
       {mode === 'Details' && (
         <>
           <p>
-            {p.original} {p.zone} · {p.type} · {p.identifier} · {p.memo} · {p.reason}
+            {p.original} {p.zone} · {p.type} ·{' '}
+            {[...new Set([p.identifier, p.phone, p.email].filter(Boolean))].join(' · ')} · {p.memo} · {p.reason}
           </p>
           {p.batch && (
             <p>
@@ -164,12 +187,21 @@ function Editor({ p }: { p: Receipt }) {
             Household · {p.household || 'Unassigned'}{' '}
             {candidates.length ? ' · Confirmed payer matches ' + candidates.join(', ') : ''}
           </p>
+          {funded(p) && contactList}
           {p.linked && <p>Reverses {receiptName(s.receipts.find((x) => x.id === p.linked)!)}</p>}
           <Allocations receipt={p.id} />
         </>
       )}
       {mode === 'Match household' && (
-        <form {...form('match', (f) => ({ receipt: p.id, household: f.household, remember: !!f.remember }))}>
+        <form
+          {...form('match', (f) => ({
+            receipt: p.id,
+            household: f.household,
+            recipient: f.recipient,
+            remember: !!f.remember,
+          }))}
+        >
+          {contactList}
           <p>
             {candidates.length
               ? 'Exact confirmed payer match · ' + candidates.join(', ')
@@ -178,7 +210,23 @@ function Editor({ p }: { p: Receipt }) {
           </p>
           <Household value={p.household || ''} />
           <label>
-            <input type="checkbox" name="remember" /> Remember {p.identifier || p.payer} for future suggestions
+            Student for the unallocated amount
+            <select name="recipient" defaultValue={p.recipient || ''}>
+              <option value="">No individual assignment</option>
+              {s.students.map((student) => (
+                <option key={student.id} value={student.id}>
+                  {name(s, student.id)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            This uses the student’s saved household when available. Leave the student blank for shared payments.
+            Split the payment under Allocate after confirming tuition.
+          </p>
+          <label>
+            <input type="checkbox" name="remember" /> Remember {p.identifier || p.email || p.phone || p.payer} for
+            future household suggestions
           </label>
           <button className="primary">Save receipt match</button>
         </form>
@@ -264,6 +312,60 @@ function Editor({ p }: { p: Receipt }) {
     </div>
   );
 }
+function ContactReview() {
+  const { s, save, discard } = useLedger();
+  const [picked, setPicked] = useState<string[]>([]);
+  const year = s.month.slice(0, 4);
+  const proposals = proposedRecipients(s)
+    .filter((x) => x.p.received?.startsWith(year))
+    .slice(0, 500);
+  if (!proposals.length) return null;
+  return (
+    <section>
+      <h2>Review {year} contact matches</h2>
+      <p>
+        One student matched by email or phone. Confirm the student and any saved household. Tuition months stay
+        unassigned.
+      </p>
+      <label>
+        <input
+          type="checkbox"
+          checked={picked.length === proposals.length}
+          onChange={(e) => setPicked(e.target.checked ? proposals.map((x) => x.receipt) : [])}
+        />{' '}
+        Select all displayed matches
+      </label>
+      <div className="max-h-72 overflow-auto">
+        {proposals.map(({ p, recipient, household, reasons }) => (
+          <label className="entry" key={p.id}>
+            <input
+              type="checkbox"
+              checked={picked.includes(p.id)}
+              onChange={(e) =>
+                setPicked(e.target.checked ? [...picked, p.id] : picked.filter((id) => id !== p.id))
+              }
+            />{' '}
+            {receiptName(p)} → {name(s, recipient)} · {household || 'No household'} · Exact {reasons.join(' and ')}
+          </label>
+        ))}
+      </div>
+      <button
+        className="primary"
+        disabled={!picked.length}
+        onClick={() => {
+          if (window.confirm('Confirm these student matches without applying tuition?') && discard())
+            save('match_many', {
+              items: proposals
+                .filter((x) => picked.includes(x.receipt))
+                .map(({ receipt, recipient, household }) => ({ receipt, recipient, household })),
+            });
+        }}
+      >
+        Confirm {picked.length} student matches
+      </button>
+    </section>
+  );
+}
 export default function Activity({ review }: { review: boolean }) {
   const { s, r, save, download, discard } = useLedger();
   const [selected, select] = useState(''),
@@ -274,7 +376,21 @@ export default function Activity({ review }: { review: boolean }) {
       (filter === 'All' ||
         (filter === 'Review' && (r.unresolved(p) || r.available(p) > 0)) ||
         (filter === 'Selected month' && (r.receipts.includes(p) || r.issues.includes(p)))) &&
-      [p.source, p.account, p.received, p.payer, p.external, p.identifier, p.memo, p.household, p.kind, p.status]
+      [
+        p.source,
+        p.account,
+        p.received,
+        p.payer,
+        p.external,
+        p.identifier,
+        p.phone,
+        p.email,
+        p.recipient && name(s, p.recipient),
+        p.memo,
+        p.household,
+        p.kind,
+        p.status,
+      ]
         .join(' ')
         .toLowerCase()
         .includes(q.toLowerCase()),
@@ -294,10 +410,13 @@ export default function Activity({ review }: { review: boolean }) {
       ) : (
         <Manual />
       )}
+      {review && !selected && <ContactReview />}
       {review && !selected && !!r.suggestions.length && (
         <section>
           <h2>Suggested allocations for {s.month}</h2>
-          <p>Confirmed household, one open charge, exact amount and no competing exact receipt.</p>
+          <p>
+            Confirmed household, same receipt month, one open charge, exact amount and no competing exact receipt.
+          </p>
           {r.suggestions.map((a) => (
             <p key={a.receipt}>
               {receiptName(s.receipts.find((p) => p.id === a.receipt)!)} →{' '}
@@ -349,11 +468,13 @@ export default function Activity({ review }: { review: boolean }) {
                 if (discard()) select(p.id === selected ? '' : p.id);
               }}
             >
-              {p.received || 'Check date'} · {p.source} · {p.payer || p.identifier || 'Unknown payer'}
+              {p.received || 'Check date'} · {p.source} ·{' '}
+              {p.payer || p.identifier || p.email || p.phone || 'Unknown payer'}
             </button>
             <p>
               {p.status} · {p.kind} · {p.account} · {p.household || 'Unassigned'} · {p.reason}{' '}
               {p.line && ' · Row ' + p.line}
+              {p.recipient && r.available(p) > 0 && ' · Matched to ' + name(s, p.recipient)}
             </p>
             <p>
               {p.currency === 'USD' ? (

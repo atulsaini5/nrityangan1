@@ -9,8 +9,9 @@ create table public.billing_households (
 );
 create table public.billing_profiles (
  student uuid primary key references public.students, household text not null references public.billing_households,
- enabled boolean not null, starts billing_month not null, ends billing_month check(ends>=starts),
- pauses billing_month[] not null, notes text not null
+ enabled boolean not null, starts billing_month, ends billing_month check(ends>=starts),
+ pauses billing_month[] not null, notes text not null, holds billing_month[] not null,
+ check(not enabled or starts is not null), check(not (pauses && holds))
 );
 create table public.billing_rates (
  student uuid references public.billing_profiles, effective billing_month,
@@ -44,6 +45,7 @@ create table public.billing_receipts (
  kind text not null check(kind in ('payment','transfer','excluded','refund','review','duplicate','invalid')),
  reason text not null default '', household text references public.billing_households,
  linked uuid references public.billing_receipts,
+ email text, phone text, recipient uuid references public.students,
  unique(source,account,external), unique(batch,line),
  check(kind not in ('payment','refund') or
   (received is not null and currency is not distinct from 'USD' and gross is not null and
@@ -129,7 +131,8 @@ create function public.billing_quote(m text) returns jsonb language sql stable s
  from billing_profiles p join students s on s.id=p.student
  cross join lateral (select * from billing_rates b where b.student=p.student and effective<=m order by effective desc limit 1) a
  where s.kind='student' and s.status='active' and p.enabled and p.starts<=m and (p.ends is null or p.ends>=m)
- and not(m=any(p.pauses)) and not exists(select from billing_charges c where c.student=p.student and month=m and category='tuition')
+ and not(m=any(p.pauses)) and not(m=any(p.holds))
+ and not exists(select from billing_charges c where c.student=p.student and month=m and category='tuition')
 $$;
 
 create function public.billing_state(m text) returns jsonb language sql stable security definer set search_path=pg_catalog,public as $$
@@ -137,6 +140,11 @@ create function public.billing_state(m text) returns jsonb language sql stable s
  'version',(select version from billing_revision),'month',m,'quote',billing_quote(m),
  'students',coalesce((select jsonb_agg(to_jsonb(x) order by x.name,x.id) from (
    select s.id,s.display_name name,s.status,s.current_level level,
+    (select jsonb_agg(to_jsonb(contact)) from (
+      select s.contact_name name,s.contact_email email,s.contact_phone phone
+      union select e.contact_name,e.email,e.phone from enrollment_requests e
+       where e.student_id=s.id and e.status='approved'
+    ) contact where concat(contact.name,contact.email,contact.phone)<>'') contacts,
     array(select distinct c.name||' · '||c.schedule from student_enrollments e join class_sessions c on c.id=e.class_id where e.student_id=s.id) classes
    from students s where kind='student') x),'[]'),
  'profiles',coalesce((select jsonb_agg(to_jsonb(p)) from billing_profiles p),'[]'),
@@ -167,16 +175,22 @@ begin
   if not found then raise exception 'Choose a student.'; end if;
  end if;
  if op='profile' then
+  if exists(select from jsonb_array_elements_text(p->'holds') as hld(value)
+   where exists(select from billing_periods where month=hld.value and finalized)
+    or exists(select from billing_charges where student=sid and category='tuition' and month=hld.value)) then
+   raise exception 'Review months must be open and have no posted tuition.';
+  end if;
   insert into billing_households(household) values(h) on conflict do nothing;
-  insert into billing_profiles values(sid,h,(p->>'enabled')::boolean,p->>'starts',nullif(p->>'ends',''),
-   array(select jsonb_array_elements_text(p->'pauses'))::billing_month[],coalesce(p->>'notes',''))
+  insert into billing_profiles values(sid,h,(p->>'enabled')::boolean,nullif(p->>'starts',''),nullif(p->>'ends',''),
+   array(select jsonb_array_elements_text(p->'pauses'))::billing_month[],coalesce(p->>'notes',''),
+   array(select jsonb_array_elements_text(p->'holds'))::billing_month[])
   on conflict(student) do update set household=h,enabled=excluded.enabled,starts=excluded.starts,ends=excluded.ends,
-   pauses=excluded.pauses,notes=excluded.notes;
+   pauses=excluded.pauses,notes=excluded.notes,holds=excluded.holds;
   if p->>'effective' is not null then
    insert into billing_rates values(sid,p->>'effective',(p->>'rate')::integer,(p->>'discount')::integer)
    on conflict(student,effective) do update set rate=excluded.rate,discount=excluded.discount;
   end if;
-  if not exists(select from billing_rates where student=sid and effective<=p->>'starts') then
+  if (p->>'enabled')::boolean and not exists(select from billing_rates where student=sid and effective<=p->>'starts') then
    raise exception 'Enter a rate effective by the start month.';
   end if;
  elsif op='aliases' then
@@ -204,6 +218,7 @@ begin
     if item->>'decision'='skip' then continue; end if;
     if item->>'decision'='update' then
      update billing_receipts set status=item->>'status',fee=coalesce((item->>'fee')::int,fee),
+       email=coalesce(nullif(email,''),item->>'email'),phone=coalesce(nullif(phone,''),item->>'phone'),
        net=coalesce((item->>'net')::int,net),received=(item->>'received')::date,original=item->>'original',zone=item->>'zone',
        kind=case when kind in ('duplicate','excluded','transfer','review') then kind else item->>'kind' end
       where source=src and account=acct and external=item->>'external' and status='pending'
@@ -211,11 +226,11 @@ begin
      if not found then raise exception 'Review changed provider activity.'; end if;
     else
      insert into billing_receipts(batch,line,source,account,external,related,fingerprint,received,original,zone,payer,identifier,
-      memo,type,status,currency,gross,fee,net,kind,reason)
+      memo,type,status,currency,gross,fee,net,kind,reason,email,phone)
      values(bid,(item->>'line')::int,src,acct,item->>'external',item->>'related',item->>'fingerprint',
        (item->>'received')::date,item->>'original',item->>'zone',item->>'payer',item->>'identifier',
        item->>'memo',item->>'type',item->>'status',item->>'currency',(item->>'gross')::int,(item->>'fee')::int,
-       (item->>'net')::int,item->>'kind',item->>'reason');
+       (item->>'net')::int,item->>'kind',item->>'reason',item->>'email',item->>'phone');
     end if;
    end loop;
   elsif op='cover' then
@@ -230,10 +245,29 @@ begin
    insert into billing_coverage values(m,src,acct,case when op='none' then 'none' else 'imported' end)
     on conflict(month,source,account) do update set activity=excluded.activity;
   end if;
+ elsif op='match_many' then
+  for item in select * from jsonb_array_elements(p->'items') loop
+   target:=(item->>'recipient')::uuid;
+   perform 1 from students where id=target and kind='student' for share;
+   if not found then raise exception 'Review the selected student.'; end if;
+   update billing_receipts set recipient=target,household=(select household from billing_profiles where student=target)
+    where id=(item->>'receipt')::uuid and kind='payment' and status='completed'
+    and recipient is null and household is null and not exists(select from billing_allocations where receipt=billing_receipts.id);
+   if not found then raise exception 'Refresh and review the selected receipts.'; end if;
+  end loop;
  elsif op='match' then
-  update billing_receipts set household=h where id=(p->>'receipt')::uuid and kind='payment' returning * into strict rec;
+  target:=nullif(p->>'recipient','')::uuid;
+  if target is not null then
+   perform 1 from students where id=target and kind='student' for share;
+   if not found then raise exception 'Choose a student.'; end if;
+   if h is null then select household into h from billing_profiles where student=target;
+   elsif exists(select from billing_profiles where student=target and household<>h) then
+    raise exception 'Choose the student’s household or clear the student selection.';
+   end if;
+  end if;
+  update billing_receipts set household=h,recipient=target where id=(p->>'receipt')::uuid and kind='payment' and status='completed' returning * into strict rec;
   if (p->>'remember')::boolean and h is not null then
-   update billing_households set aliases=array(select distinct a from unnest(aliases||array[coalesce(nullif(rec.identifier,''),rec.payer)]) a where trim(a)<>'')
+   update billing_households set aliases=array(select distinct a from unnest(aliases||array[coalesce(nullif(rec.identifier,''),nullif(rec.email,''),nullif(rec.phone,''),rec.payer)]) a where trim(a)<>'')
     where household=h;
   end if;
  elsif op='classify' then
@@ -272,7 +306,7 @@ begin
   end if;
   if op='finalize' then
    perform 1 from students where id in (select student from billing_profiles) for share;
-   if billing_quote(m)<>'[]'::jsonb or
+   if billing_quote(m)<>'[]'::jsonb or exists(select from billing_profiles where m=any(holds)) or
      (select count(distinct source) from billing_coverage where month=m and activity<>'missing')<>3 then
     raise exception 'Review tuition and source coverage before finalizing.';
    end if;

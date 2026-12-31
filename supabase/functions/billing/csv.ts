@@ -17,6 +17,8 @@ const names: Record<(typeof fields)[number], string[]> = {
   related: ['reference txn id', 'related transaction id', 'original transaction id'],
   payer: ['from', 'name', 'payer', 'sender', 'sender name', 'counterparty', 'description'],
   identifier: ['from email address', 'payer email', 'email', 'username', 'from username', 'phone'],
+  email: ['from email address', 'payer email', 'sender email', 'email', 'email address'],
+  phone: ['from phone number', 'payer phone', 'sender phone', 'phone', 'phone number'],
   memo: ['note', 'memo', 'description', 'subject', 'transaction description', 'item title'],
   type: ['type', 'transaction type', 'transaction'],
   status: ['status', 'transaction status'],
@@ -179,6 +181,8 @@ export async function parseImport(
       related: get('related'),
       payer: get('payer'),
       identifier: get('identifier'),
+      email: get('email'),
+      phone: get('phone'),
       memo: get('memo'),
       type: get('type'),
       currency: get('currency').toUpperCase() || (map.usd ? 'USD' : ''),
@@ -214,7 +218,8 @@ export async function parseImport(
         if (Math.abs(r.net) > 2147483647) throw Error('Net is too large.');
       }
       if (r.status === 'unknown') throw Error('Check provider status or confirm posted export.');
-      if (!r.payer && !r.identifier && !r.memo && !r.external) throw Error('Missing payer or reference.');
+      if (!r.payer && !r.identifier && !r.email && !r.phone && !r.memo && !r.external)
+        throw Error('Missing payer or reference.');
       [r.kind, r.reason] = classify(r, source);
       r.fingerprint = JSON.stringify([r.received, normalize(r.payer || r.identifier), r.gross, r.currency]);
       const old = r.external && ids.get(r.external);
