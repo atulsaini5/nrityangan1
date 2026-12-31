@@ -30,7 +30,8 @@
     "promo": {
       "src": "/recitals/2026/promo-sep27.mp4",
       "poster": "/images/recitals/2026-promo-poster.webp"
-    }
+    },
+    "guestArtistsPromo": "/images/recitals/2026-guest-artists.webp"
   },
   {
     "year": "2025",
