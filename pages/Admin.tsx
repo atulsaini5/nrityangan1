@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, CheckCircle2, ClipboardList, ImageUp, Loader2, LockKeyhole, RefreshCw, Users } from 'lucide-react';
+import { Wallet, BookOpen, CheckCircle2, ClipboardList, ImageUp, Loader2, LockKeyhole, RefreshCw, Users } from 'lucide-react';
+import BillingAdmin from '../components/BillingAdmin';
 import ClassAdmin from '../components/ClassAdmin';
 import BlogAdmin from '../components/BlogAdmin';
 import StudentAdmin from '../components/StudentAdmin';
@@ -18,6 +19,7 @@ const endpoint = `${(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 const Admin: React.FC = () => {
   const [accessCode, setAccessCode] = useState(() => sessionStorage.getItem('tumam_admin_key') ?? '');
   const [unlocked, setUnlocked] = useState(false);
+  const [openPayers, setOpenPayers] = useState<{student:string}>();
   const [requests, setRequests] = useState<TrialRequest[]>([]);
   const [albums, setAlbums] = useState<string[]>([]);
   const [album, setAlbum] = useState('');
@@ -25,10 +27,11 @@ const Admin: React.FC = () => {
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [section, setSection] = useState<'requests' | 'photos' | 'journal' | 'students' | 'guests' | 'classes'>('requests');
+  const [section, setSection] = useState<'requests' | 'photos' | 'journal' | 'students' | 'guests' | 'billing' | 'classes'>('requests');
   const sections = [
     { id: 'classes' as const, label: 'Classes', icon: BookOpen },
     { id: 'students' as const, label: 'Students', icon: Users },
+    { id: 'billing' as const, label: 'Billing', icon: Wallet },
     { id: 'guests' as const, label: 'Guest Artists', icon: Users },
     { id: 'requests' as const, label: 'Trial Class Requests', icon: ClipboardList },
     { id: 'photos' as const, label: 'Upload Photos', icon: ImageUp },
@@ -131,14 +134,15 @@ const Admin: React.FC = () => {
       <main className="min-w-0 flex-1 p-4 md:p-8">
       <div className="mx-auto max-w-7xl">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div><h1 className="font-serif text-3xl font-bold text-slate-900">{sections.find(item => item.id === section)?.label}</h1><p className="mt-1 text-slate-500">{section === 'classes' ? 'Edit schedules and locations, publish classes and manage rosters.' : section === 'students' ? 'Manage student names, classes, levels and certification history.' : section === 'guests' ? 'Manage guest artists, instructors and private invitation links.' : section === 'journal' ? 'Create new blogs and edit your existing stories.' : section === 'photos' ? 'Add photos to your gallery albums.' : 'Manage enquiries and follow up with new students.'}</p></div>
-          {section !== 'journal' && section !== 'students' && section !== 'guests' && section !== 'classes' && <button onClick={load} disabled={busy} className="flex items-center gap-2 rounded-xl bg-white px-4 py-2 shadow-sm"><RefreshCw size={17} /> Refresh</button>}
+          <div><h1 className="font-serif text-3xl font-bold text-slate-900">{sections.find(item => item.id === section)?.label}</h1><p className="mt-1 text-slate-500">{section === 'billing' ? 'Review tuition and reconcile payments.' : section === 'classes' ? 'Edit schedules and locations, publish classes and manage rosters.' : section === 'students' ? 'Manage student names, classes, levels and certification history.' : section === 'guests' ? 'Manage guest artists, instructors and private invitation links.' : section === 'journal' ? 'Create new blogs and edit your existing stories.' : section === 'photos' ? 'Add photos to your gallery albums.' : 'Manage enquiries and follow up with new students.'}</p></div>
+          {section !== 'billing' && section !== 'journal' && section !== 'students' && section !== 'guests' && section !== 'classes' && <button onClick={load} disabled={busy} className="flex items-center gap-2 rounded-xl bg-white px-4 py-2 shadow-sm"><RefreshCw size={17} /> Refresh</button>}
         </div>
-        {message && section !== 'journal' && section !== 'students' && section !== 'guests' && section !== 'classes' && <p role="status" className="mb-6 rounded-xl bg-white p-4 text-sm text-slate-700 shadow-sm">{message}</p>}
+        {message && section !== 'billing' && section !== 'journal' && section !== 'students' && section !== 'guests' && section !== 'classes' && <p role="status" className="mb-6 rounded-xl bg-white p-4 text-sm text-slate-700 shadow-sm">{message}</p>}
 
         {/* Keep each pane mounted so switching sections preserves unfinished edits and uploads. */}
+        <div id="admin-billing" hidden={section !== 'billing'}><BillingAdmin accessCode={accessCode} active={section === 'billing'} openPayers={openPayers}/></div>
         <div id="admin-classes" hidden={section !== 'classes'}><ClassAdmin accessCode={accessCode} active={section === 'classes'} /></div>
-        <div id="admin-students" hidden={section !== 'students'}><StudentAdmin accessCode={accessCode} active={section === 'students'} /></div>
+        <div id="admin-students" hidden={section !== 'students'}><StudentAdmin accessCode={accessCode} active={section === 'students'} onPayers={student=>{setOpenPayers({student});setSection('billing')}}/></div>
         <div id="admin-guests" hidden={section !== 'guests'}><GuestArtistAdmin accessCode={accessCode} active={section === 'guests'} /></div>
         <div id="admin-journal" hidden={section !== 'journal'}><BlogAdmin accessCode={accessCode} /></div>
 

@@ -23,3 +23,7 @@ verify_jwt = false
 # Admin key or single-use invitation token authorizes every guest action.
 [functions.guest-artists]
 verify_jwt = false
+
+# All billing actions require the shared admin key.
+[functions.billing]
+verify_jwt = false
