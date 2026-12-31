@@ -1,0 +1,334 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { createGuestRuntime } from './helpers/guest-runtime.mjs';
+import ts from 'typescript';
+
+async function moduleURL(file, imports = {}) {
+  let source = await fs.readFile(file, 'utf8');
+  for (const [path, url] of Object.entries(imports)) source = source.replace(path, url);
+  return (
+    'data:text/javascript;base64,' +
+    Buffer.from(
+      ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      }).outputText,
+    ).toString('base64')
+  );
+}
+const model = await moduleURL('lib/billing.ts');
+const { report, cents, matches } = await import(model);
+const imports = { '../../../lib/billing.ts': model };
+const parser = await moduleURL('supabase/functions/billing/csv.ts', imports);
+const { parseImport } = await import(parser);
+const { createBillingHandler, csvCell } = await import(
+  await moduleURL('supabase/functions/billing/handler.ts', { ...imports, './csv.ts': parser })
+);
+const mapping = { columns: {}, order: 'MDY', zone: '', usd: false, posted: false, feeSigned: true };
+const bank = { ...mapping, usd: true, posted: true };
+const header =
+  'Date,Time,Time Zone,Name,Type,Status,Currency,Gross,Fee,Net,Transaction ID,Reference Txn ID,Note\n';
+const payment = '02/02/2026,10:00:00,PST,Parent,Payment,Completed,USD,125,-4,121,p1,,Tuition';
+const zelle = 'Posting Date,Description,Amount\n01/04/2026,Zelle Test,125';
+const empty = { batches: [], receipts: [] };
+test('CSV preambles, quoted notes, money, provider formats, mapping, dates and transfer review', async () => {
+  assert.equal(cents('($1,234.56)'), -123456);
+  assert.equal(cents('+$0.09'), 9);
+  assert.throws(() => cents('1.009'));
+  const paypal = await parseImport(
+    'Summary\n' +
+      header +
+      payment
+        .replace('Parent', '"Last, First"')
+        .replace('Tuition', '"two\nlines"')
+        .replace('02/02/2026,10:00:00,PST', '02/01/2026,01:00:00,UTC') +
+      '\nTotal,125',
+    'PayPal',
+    'a',
+    mapping,
+    empty,
+  );
+  const [p] = paypal.rows;
+  assert.equal(p.received, '2026-01-31');
+  assert.equal(p.payer, 'Last, First');
+  assert.equal(p.memo, 'two\nlines');
+  assert.equal(p.fee, 400);
+  assert.equal(p.net, 12100);
+  const venmo = await parseImport(
+    'Venmo Statement\n,ID,Datetime,Type,Status,Note,From,Amount (total),Amount (fee)\n,v,2026-03-01T04:00:00Z,Payment,Complete,Class,Test,+ $125.00,\n,w,2026-03-02T03:00Z,Standard Transfer,Complete,Bank,Test,- $125,',
+    'Venmo',
+    'a',
+    bank,
+    empty,
+  );
+  assert.equal(venmo.rows[0].received, '2026-02-28');
+  assert.equal(venmo.rows[0].fee, null);
+  assert.equal(venmo.rows[1].kind, 'transfer');
+  const csv =
+    zelle.replace('Amount', 'Funds') +
+    '\n01/10/2026,Venmo deposit,25\n01/10/2026,Unknown,30\n02/30/2026,Zelle test,10';
+  const rows = (await parseImport(csv, 'Zelle', 'a', { ...bank, columns: { gross: 'Funds' } }, empty)).rows;
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['payment', 'transfer', 'review', 'invalid'],
+  );
+  assert.equal(rows[0].received, '2026-01-04');
+  for (const [value, map] of [
+    [payment, { ...mapping, order: 'ISO' }],
+    [payment.replace('PST', ''), mapping],
+    [payment.replace('USD', 'CAD'), mapping],
+    [payment.replace('121', '120'), mapping],
+  ]) {
+    assert.equal((await parseImport(header + value, 'PayPal', 'a', map, empty)).rows[0].kind, 'invalid');
+  }
+  assert.equal(csvCell('  =1+1'), '"\'  =1+1"');
+});
+const request = (body, key = 'synthetic') =>
+  new Request('https://example.test/billing', {
+    method: 'POST',
+    headers: { 'x-admin-key': key },
+    body: JSON.stringify(body),
+  });
+test('admin authorization precedes all data access, including preview and export', async () => {
+  const handler = createBillingHandler({
+    client() {
+      assert.fail('client accessed');
+    },
+    adminKey: () => 'synthetic',
+    allowedOrigins: [],
+  });
+  for (const action of ['state', 'preview', 'import', 'export', 'manual', 'allocate', 'finalize'])
+    for (const key of ['', 'ordinary']) {
+      const res = await handler(request({ action, month: '2026-01' }, key));
+      assert.equal(res.status, 401);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+    }
+  assert.equal((await handler(new Request('https://example.test/billing'))).status, 405);
+  assert.equal((await handler(request({ csv: 'x'.repeat(3145728) }))).status, 413);
+});
+test('private atomic ledger and end-to-end shared admin workflow', async () => {
+  const { db, client, guest: g, before } = await createGuestRuntime();
+  try {
+    for (const file of (await fs.readdir('supabase/migrations'))
+      .filter((f) => /trial_class_requests|class_schedule_management|billing_reconciliation/.test(f))
+      .sort())
+      await db.exec(
+        (await fs.readFile('supabase/migrations/' + file, 'utf8')).replace(
+          'create extension if not exists pgcrypto;',
+          '',
+        ),
+      );
+    const [{ id: a }, { id: b }] = (
+      await db.query("insert into students(display_name) values('One'),('Two') returning id")
+    ).rows;
+    const tables = (
+      await db.query(
+        "select tablename,rowsecurity from pg_tables where schemaname='public' and tablename like 'billing_%'",
+      )
+    ).rows;
+    assert.ok(tables.length >= 10);
+    for (const role of ['anon', 'authenticated']) {
+      await db.exec('set role ' + role);
+      for (const t of tables) {
+        assert.ok(t.rowsecurity);
+        await assert.rejects(db.query('select * from ' + t.tablename), /permission denied/);
+      }
+      for (const fn of ["billing_post('{}')", "billing_state('2026-01')", "billing_quote('2026-01')"])
+        await assert.rejects(db.query('select ' + fn), /permission denied/);
+      await db.exec('reset role');
+    }
+    await db.exec('set role service_role');
+    await assert.rejects(db.query('delete from billing_allocations'), /permission denied/);
+    const handler = createBillingHandler({
+      client: () => client,
+      adminKey: () => 'synthetic',
+      allowedOrigins: [],
+    });
+    const jan = '2026-01',
+      feb = '2026-02';
+    let s;
+    const call = (action, p = {}) =>
+      handler(request({ month: s?.month || jan, version: s?.version, action, ...p }));
+    async function save(action, p = {}) {
+      const response = await call(action, p);
+      const result = await response.json();
+      assert.equal(response.status, 200, action + ' ' + result.error);
+      s = result;
+    }
+    const upload = async (csv, source = 'PayPal', map = mapping, covered = false) => {
+      const data = { csv, source, mapping: map, account: 'studio', covered };
+      const preview = await (await call('preview', data)).json();
+      assert.ok(preview.digest, preview.error);
+      await save('import', { ...data, digest: preview.digest, rows: [] });
+      return preview;
+    };
+    await save('state');
+    assert.equal(s.students.length, 4);
+    assert.equal(report(s).complete, false);
+    const setup = {
+      household: 'Family',
+      enabled: true,
+      starts: jan,
+      pauses: ['2026-03'],
+      effective: jan,
+      rate: 12500,
+      discount: 0,
+    };
+    assert.equal((await call('profile', { ...setup, student: g })).status, 400);
+    for (const student of [a, b]) await save('profile', { ...setup, student });
+    await save('profile', { ...setup, student: a, effective: feb, rate: 15000, discount: 2500 });
+    await save('generate', { quote: s.quote, due_on: '2026-01-12' });
+    await save('generate', { quote: s.quote });
+    assert.equal(s.charges.length, 2);
+    assert.equal(s.charges[0].due_on, '2026-01-12');
+    await save('state', { month: '2026-03' });
+    assert.equal(s.quote.length, 0);
+    await save('state', { month: '2025-12' });
+    assert.equal(s.quote.length, 0);
+    await save('state', { month: feb });
+    assert.equal(s.quote.find((x) => x.student === a).rate, 15000);
+    await save('generate', { quote: s.quote });
+    const charge = (student, month = jan) => s.charges.find((c) => c.student === student && c.month === month).id;
+    const line = (receipt, student, cents, month) => ({ receipt, charge: charge(student, month), cents });
+    await upload(header + payment.replace('Completed', 'Pending'));
+    const first = s.receipts[0].id;
+    assert.equal((await call('allocate', { items: [line(first, a, 1)] })).status, 400);
+    const preview = await upload(header + payment, 'PayPal', mapping, true);
+    assert.equal(preview.rows[0].decision, 'update');
+    assert.equal(s.receipts.length, 1);
+    assert.equal(s.receipts[0].id, first);
+    assert.equal(
+      (
+        await call('import', {
+          csv: header + payment,
+          source: 'PayPal',
+          mapping,
+          account: 'studio',
+          digest: preview.digest,
+        })
+      ).status,
+      409,
+    );
+    await upload(header + payment + '\n' + payment.replace('p1', 'p2').replace('Payment', 'Withdrawal'));
+    assert.equal(s.receipts.length, 2);
+    assert.equal(report(s).net, 12100);
+    assert.equal(
+      (await call('allocate', { items: [line(s.receipts.find((r) => r.kind === 'transfer').id, a, 1)] })).status,
+      400,
+    );
+    await save('match', { receipt: first, household: 'Family', remember: true });
+    assert.deepEqual(
+      matches(
+        s,
+        s.receipts.find((r) => r.id === first),
+      ),
+      ['Family'],
+    );
+    assert.equal(report(s).credit, 12500);
+    const results = await Promise.all([
+      call('allocate', { items: [line(first, a, 10000)] }),
+      call('allocate', { items: [line(first, a, 10000)] }),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+    await save('state', { month: jan });
+    assert.equal(report(s).students.find((x) => x.id === a).remaining, 2500);
+    assert.equal((await call('allocate', { items: [line(first, b, 1000), line(first, b, 2000)] })).status, 400);
+    await save('state');
+    assert.equal(s.allocations.length, 1);
+    await save('manual', {
+      account: 'Check',
+      received: '2026-01-12',
+      payer: 'Two',
+      gross: 25000,
+      fee: 0,
+      household: 'Family',
+    });
+    const second = s.receipts.find((x) => x.source === 'Manual').id;
+    await save('allocate', {
+      items: [line(second, a, 2500), line(second, b, 12500), line(second, b, 10000, feb)],
+    });
+    assert.equal(report(s).outstanding, 0);
+    assert.equal(report(s).gross, 25000);
+    assert.equal((await call('allocate', { items: [line(first, b, 1)] })).status, 400);
+    await save('none', { source: 'Zelle', account: 'studio' });
+    const twins = await upload(zelle + '\n01/04/2026,Zelle Test,125', 'Zelle', bank);
+    assert.equal(report(s).accounts.find((x) => x.source === 'Zelle').activity, 'missing');
+    await save('cover', { source: 'Zelle', account: 'studio' });
+    assert.deepEqual(
+      twins.rows.map((x) => x.kind),
+      ['payment', 'duplicate'],
+    );
+    assert.equal((await call('finalize', { reason: 'checked' })).status, 400);
+    await save('classify', {
+      receipt: s.receipts.find((x) => x.kind === 'duplicate').id,
+      kind: 'payment',
+      reason: 'Verified separate reference',
+    });
+    for (const r of s.receipts.filter((x) => x.source === 'Zelle'))
+      await save('match', { receipt: r.id, household: 'Family' });
+    for (const source of ['Venmo', 'PayPal']) await save('none', { source, account: 'studio' });
+    assert.equal(report(s).complete, true);
+    assert.equal(report(s).credit, 25000);
+    await save('finalize', { reason: 'Reviewed' });
+    assert.equal(
+      (await call('manual', { account: 'Cash', payer: 'Parent', received: '2026-01-03', gross: 12500 })).status,
+      400,
+    );
+    await save('state', { month: feb });
+    await upload(header + payment.replace('Payment', 'Refund').replace('125,-4,121,p1,,', '-125,0,-125,r1,p1,'));
+    const refund = s.receipts.find((r) => r.kind === 'refund').id;
+    assert.equal((await call('refund', { receipt: refund, original: first })).status, 400);
+    await save('reopen', { month: jan, reason: 'Chargeback' });
+    await save('refund', { receipt: refund, original: first });
+    assert.equal(report(s).outstanding, 10000);
+    assert.equal(report(s).gross, 50000);
+    await save('state', { month: feb });
+    assert.equal(report(s).refunds, 12500);
+    assert.equal(report(s).net, -400);
+    const history = await (await call('export', { mode: 'student', student: a })).text();
+    assert.match(history, /Refund or reversal/);
+    assert.doesNotMatch(history, /"Two","2026-/);
+    await save('profile', { ...setup, student: b, ends: feb });
+    await save('profile', { ...setup, student: a, effective: '2026-04', discount: 12500 });
+    await save('state', { month: '2026-04' });
+    assert.equal(s.quote.length, 1);
+    await save('generate', { quote: s.quote });
+    assert.equal(report(s).students.find((x) => x.id === a).statusLabel, 'Waived');
+    assert.equal(s.charges.find((x) => x.student === a && x.month === jan).discount, 0);
+    assert.equal(
+      (await call('charge', { student: a, category: 'opening', as_of: '2026-01-01', rate: 2500 })).status,
+      400,
+    );
+    await save('charge', { student: a, category: 'opening', as_of: '2026-04-01', rate: 2500 });
+    assert.equal(report(s).expected, 0);
+    await save('manual', { account: 'Cash', payer: 'Parent', received: '2026-04-01', gross: 2500 });
+    assert.equal(report(s).net, null);
+    assert.equal(report(s).unassigned, 2500);
+    const unassigned = s.receipts.find((r) => r.account === 'Cash').id;
+    const opening = s.charges.find((c) => c.category === 'opening').id;
+    const allocation = { receipt: unassigned, charge: opening, cents: 2500 };
+    await save('allocate', { items: [allocation] });
+    await save('allocate', { items: [{ ...allocation, cents: -2500 }], reason: 'Mistaken allocation' });
+    assert.equal(report(s).unassigned, 2500);
+    await db.exec('reset role');
+    assert.deepEqual((await db.query("select recital_agenda('2026') agenda")).rows[0].agenda, before);
+    assert.ok(!JSON.stringify((await db.query('select student_detail($1) student', [a])).rows).includes('Family'));
+    await db.query("update students set status='inactive' where id=$1", [a]);
+    await save('state', { month: '2026-05' });
+    assert.equal(s.quote.length, 0);
+    assert.ok(s.charges.some((c) => c.student === a));
+    assert.ok(
+      (
+        await db.query(
+          "select * from billing_audit where action='import' and previous->>'status'='pending' and current_value->>'status'='completed'",
+        )
+      ).rows.length,
+    );
+    assert.equal(
+      (await db.query("select count(*)::int n from billing_audit where entity='billing_periods'")).rows[0].n,
+      2,
+    );
+  } finally {
+    await db.close();
+  }
+});

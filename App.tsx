@@ -34,7 +34,14 @@ const useHashLocation = () => {
 const App: React.FC = () => {
   const currentPath = useHashLocation();
 
-  if (currentPath === '/admin') return <Admin />;
+  if (currentPath === '/admin') {
+    // Leave any analytics loaded by the public page behind on legacy hash navigation.
+    if (window.location.pathname !== '/admin') {
+      window.location.replace('/admin');
+      return null;
+    }
+    return <Admin />;
+  }
 
   // Basic Routing Logic without react-router-dom
   let content;
