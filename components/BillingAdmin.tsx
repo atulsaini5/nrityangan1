@@ -3,10 +3,11 @@ import { dollars, report, type State } from '../lib/billing';
 import { Context, name, useLedger, type Workspace, type Payload } from './billing/Workspace';
 import Students from './billing/Students';
 import Activity from './billing/Activity';
+import { PayerMapping } from './billing/Payers';
 import './billing/billing.css';
 
 const endpoint = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '') + '/functions/v1/billing';
-const tabs = ['Monthly overview', 'Students', 'Import and review', 'Payments'];
+const tabs = ['Monthly overview', 'Students', 'Import and review', 'Payer mapping', 'Payments'];
 function Overview() {
   const { s, r, save, download, dirty } = useLedger();
   const period = s.periods.find((p) => p.month === s.month);
@@ -157,7 +158,16 @@ function Overview() {
   );
 }
 
-export default function BillingAdmin({ accessCode, active }: { accessCode: string; active: boolean }) {
+export default function BillingAdmin({
+  accessCode,
+  active,
+  openPayers,
+}: {
+  accessCode: string;
+  active: boolean;
+  openPayers?: { student: string };
+}) {
+  const [payerStudent, setPayerStudent] = useState('');
   const [s, setState] = useState<State>(),
     [tab, setTab] = useState(0);
   const [month, setMonth] = useState(() =>
@@ -199,6 +209,8 @@ export default function BillingAdmin({ accessCode, active }: { accessCode: strin
       else {
         const data = await response.json();
         setState(data);
+        if (['save_payer', 'link_payer', 'unlink_payer'].includes(action)) setPayerStudent(String(p.student));
+        else if (action !== 'state') setPayerStudent('');
         setMonth(data.month);
         setDirty(false);
         reset((v) => v + 1);
@@ -213,6 +225,14 @@ export default function BillingAdmin({ accessCode, active }: { accessCode: strin
   useEffect(() => {
     if (active && !dirty && !busy) void request('state');
   }, [active]);
+  useEffect(() => {
+    if (openPayers && discard()) {
+      setPayerStudent(openPayers.student);
+      setTab(1);
+      reset((v) => v + 1);
+      if (dirty && !busy) void request('state');
+    }
+  }, [openPayers]);
   useEffect(() => {
     function guard(e: BeforeUnloadEvent) {
       if (dirty) {
@@ -262,7 +282,10 @@ export default function BillingAdmin({ accessCode, active }: { accessCode: strin
             key={label}
             aria-pressed={i === tab}
             onClick={() => {
-              if (tab !== i && discard()) setTab(i);
+              if (tab !== i && discard()) {
+                setPayerStudent('');
+                setTab(i);
+              }
             }}
           >
             {label}
@@ -289,7 +312,15 @@ export default function BillingAdmin({ accessCode, active }: { accessCode: strin
       {context && (
         <Context.Provider value={context}>
           <div key={generation + '-' + tab} className="space-y-4">
-            {tab === 0 ? <Overview /> : tab === 1 ? <Students /> : <Activity review={tab === 2} />}
+            {tab === 0 ? (
+              <Overview />
+            ) : tab === 1 ? (
+              <Students payerStudent={payerStudent} />
+            ) : tab === 3 ? (
+              <PayerMapping />
+            ) : (
+              <Activity review={tab === 2} />
+            )}
           </div>
         </Context.Provider>
       )}

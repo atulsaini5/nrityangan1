@@ -7,6 +7,20 @@ create table public.billing_households (
  household text primary key check(length(trim(household)) between 1 and 120),
  aliases text[] not null default '{}'
 );
+create table public.billing_payers (
+ id uuid primary key default gen_random_uuid(),
+ name text not null check(length(trim(name)) between 1 and 250),
+ aliases text[] not null default '{}', email text not null default '',
+ phone text not null default '', venmo text not null default '',
+ method text not null default '' check(method in ('','Zelle','Venmo','PayPal','Cash','Check','Other')),
+ check(length(email)<=254 and length(phone)<=40 and length(venmo)<=100 and cardinality(aliases)<=50)
+);
+create table public.billing_payer_students (
+ payer uuid references public.billing_payers, student uuid references public.students,
+ relationship text not null default '' check(length(relationship)<=100),
+ is_primary boolean not null default false, primary key(payer,student)
+);
+create unique index billing_one_primary on public.billing_payer_students(student) where is_primary;
 create table public.billing_profiles (
  student uuid primary key references public.students, household text not null references public.billing_households,
  enabled boolean not null, starts billing_month, ends billing_month check(ends>=starts),
@@ -116,7 +130,7 @@ end $$;
 do $$
 declare t text;
 begin
- foreach t in array array['billing_revision','billing_households','billing_profiles','billing_rates','billing_charges',
+ foreach t in array array['billing_revision','billing_households','billing_payers','billing_payer_students','billing_profiles','billing_rates','billing_charges',
  'billing_batches','billing_receipts','billing_allocations','billing_periods','billing_coverage','billing_audit'] loop
   execute format('alter table public.%I enable row level security',t);
   execute format('revoke all on public.%I from public,anon,authenticated,service_role',t);
@@ -149,6 +163,9 @@ create function public.billing_state(m text) returns jsonb language sql stable s
    from students s where kind='student') x),'[]'),
  'profiles',coalesce((select jsonb_agg(to_jsonb(p)) from billing_profiles p),'[]'),
  'households',coalesce((select jsonb_agg(to_jsonb(h)) from billing_households h),'[]'),
+ 'payers',coalesce((select jsonb_agg(to_jsonb(b) order by b.name,b.id) from billing_payers b
+   where exists(select from billing_payer_students l where l.payer=b.id)),'[]'),
+ 'payerLinks',coalesce((select jsonb_agg(to_jsonb(l) order by l.is_primary desc,l.payer) from billing_payer_students l),'[]'),
  'rates',coalesce((select jsonb_agg(to_jsonb(a) order by effective) from billing_rates a),'[]'),
  'charges',coalesce((select jsonb_agg(to_jsonb(c) order by month) from billing_charges c),'[]'),
  'receipts',coalesce((select jsonb_agg(to_jsonb(r) order by received desc,id) from billing_receipts r),'[]'),
@@ -165,16 +182,79 @@ declare
  h text:=nullif(trim(p->>'household'),''); why text:=trim(p->>'reason');
  src text:=p->>'source'; acct text:=p->>'account'; item jsonb; bid uuid; rec billing_receipts; original billing_receipts;
  remaining bigint; part record; target uuid; new_kind text;
+ payer_key uuid; first_payment billing_receipts; primary_contact boolean;
 begin
  if m is null then raise exception 'Choose a month.'; end if;
  update billing_revision set version=version+1 where version=(p->>'version')::bigint;
  if not found then raise exception 'Billing changed. Refresh and review again.' using errcode='40001'; end if;
  perform set_config('billing.action',op,true);
- if op in ('profile','charge') then
+ if op in ('profile','charge','save_payer','link_payer','unlink_payer') or (op='map_payer' and sid is not null) then
   perform 1 from students where id=sid and kind='student' for share;
   if not found then raise exception 'Choose a student.'; end if;
  end if;
- if op='profile' then
+ if op in ('save_payer','link_payer','unlink_payer') then
+  payer_key:=(p->>'payer_id')::uuid;
+  primary_contact:=coalesce((p->>'is_primary')::boolean,false);
+  if op='unlink_payer' then
+   -- The contact, receipt history and all other student links stay intact.
+   delete from billing_payer_students where student=sid and payer=payer_key;
+   if not found then raise exception 'Refresh the payer list.'; end if;
+  else
+   if op='save_payer' then
+    if payer_key is null then
+     insert into billing_payers(name) values(trim(p->>'name')) returning id into payer_key;
+    elsif not exists(select from billing_payer_students where student=sid and payer=payer_key) then
+     raise exception 'Select a linked payer to edit.';
+    end if;
+    update billing_payers set name=trim(p->>'name'),email=trim(coalesce(p->>'email','')),
+     phone=trim(coalesce(p->>'phone','')),venmo=trim(coalesce(p->>'venmo','')),method=coalesce(p->>'method',''),
+     aliases=array(select distinct trim(a) from jsonb_array_elements_text(p->'aliases') a where trim(a)<>'')
+     where id=payer_key;
+   elsif not exists(select from billing_payer_students where payer=payer_key) or
+     exists(select from billing_payer_students where payer=payer_key and student=sid) then
+    raise exception 'Choose another saved payer.';
+   end if;
+   if primary_contact then
+    update billing_payer_students set is_primary=false where student=sid and is_primary and payer<>payer_key;
+   end if;
+   insert into billing_payer_students(payer,student,relationship,is_primary)
+   values(payer_key,sid,trim(coalesce(p->>'relationship','')),primary_contact)
+   on conflict(payer,student) do update set relationship=excluded.relationship,is_primary=excluded.is_primary;
+  end if;
+ elsif op='map_payer' then
+  if sid is null and h is null then raise exception 'Choose a student or shared household.'; end if;
+  if sid is not null then select household into h from billing_profiles where student=sid; end if;
+  -- Use the stored identity, never a browser-supplied name or amount. Only
+  -- untouched receipts with exactly the same source, account and payer qualify.
+  for target in select value::uuid from jsonb_array_elements_text(p->'receipts') loop
+   select * into strict rec from billing_receipts where id=target and kind='payment' and status='completed'
+    and recipient is null and household is null and not exists(select from billing_allocations where receipt=target)
+    and not exists(select from billing_receipts where linked=target);
+   if first_payment.id is null then first_payment:=rec;
+   elsif (rec.source,rec.account,lower(trim(rec.payer)),rec.identifier,rec.email,rec.phone)
+    is distinct from (first_payment.source,first_payment.account,lower(trim(first_payment.payer)),
+     first_payment.identifier,first_payment.email,first_payment.phone) then
+    raise exception 'Review one payer group at a time.';
+   end if;
+   update billing_receipts set household=h,recipient=sid where id=target;
+  end loop;
+  if first_payment.id is null then raise exception 'Select payments to match.'; end if;
+  if (p->>'remember')::boolean then
+   if sid is null then
+    update billing_households set aliases=array(select distinct a from unnest(aliases||
+     array[first_payment.payer,first_payment.identifier,first_payment.email,first_payment.phone]) a where trim(a)<>'')
+     where household=h;
+   else
+    insert into billing_payers(name,method,email,phone,aliases)
+    values(coalesce(nullif(first_payment.payer,''),nullif(first_payment.identifier,''),nullif(first_payment.email,''),first_payment.phone),
+     case when first_payment.source='Manual' then '' else first_payment.source end,
+     coalesce(first_payment.email,''),coalesce(first_payment.phone,''),
+     array(select nullif(first_payment.identifier,'') where nullif(first_payment.identifier,'') is not null))
+    returning id into payer_key;
+    insert into billing_payer_students(payer,student) values(payer_key,sid);
+   end if;
+  end if;
+ elsif op='profile' then
   if exists(select from jsonb_array_elements_text(p->'holds') as hld(value)
    where exists(select from billing_periods where month=hld.value and finalized)
     or exists(select from billing_charges where student=sid and category='tuition' and month=hld.value)) then

@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import PaymentYear from './PaymentYear';
+import { BillingContacts } from './Payers';
 import { cents, dollars } from '../../lib/billing';
 import { Allocations, lines, name, useForm, useLedger } from './Workspace';
 
-function Editor({ student }: { student: string }) {
+function Editor({ student, payers }: { student: string; payers: boolean }) {
   const { s, r, download, discard } = useLedger(),
     form = useForm();
-  const [mode, select] = useState('Profile');
+  const [mode, select] = useState(payers ? 'Billing contacts & payers' : 'Profile');
   const p = s.profiles.find((x) => x.student === student);
   const [enabled, setEnabled] = useState(!!p?.enabled);
   const h = s.households.find((x) => x.household === p?.household);
@@ -15,7 +16,7 @@ function Editor({ student }: { student: string }) {
     <section>
       <h2>{name(s, student)}</h2>
       <div className="bar">
-        {['Profile', 'Confirmed payers', 'Other charge', 'History'].map((v) => (
+        {['Profile', 'Billing contacts & payers', 'Household aliases', 'Other charge', 'History'].map((v) => (
           <button
             aria-pressed={v === mode}
             key={v}
@@ -114,7 +115,8 @@ function Editor({ student }: { student: string }) {
           <button className="primary">Save billing profile</button>
         </form>
       )}
-      {mode === 'Confirmed payers' &&
+      {mode === 'Billing contacts & payers' && <BillingContacts student={student} />}
+      {mode === 'Household aliases' &&
         (h ? (
           <form
             {...form('aliases', (f) => ({
@@ -195,10 +197,10 @@ function Editor({ student }: { student: string }) {
     </section>
   );
 }
-export default function Students() {
+export default function Students({ payerStudent }: { payerStudent: string }) {
   const { s, r, discard } = useLedger();
   const [annual, toggle] = useState(false);
-  const [student, setStudent] = useState(''),
+  const [student, setStudent] = useState(payerStudent),
     [q, search] = useState(''),
     [status, setStatus] = useState(''),
     [session, setClass] = useState('');
@@ -283,7 +285,11 @@ export default function Students() {
           </>
         )}
       </section>
-      {student ? <Editor key={student} student={student} /> : <p>Select a student to open settings or history.</p>}
+      {student ? (
+        <Editor key={student} student={student} payers={payerStudent === student} />
+      ) : (
+        <p>Select a student to open settings or history.</p>
+      )}
     </>
   );
 }

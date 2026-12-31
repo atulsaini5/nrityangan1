@@ -127,7 +127,7 @@ function Editor({ p }: { p: Receipt }) {
   const contacts = contactIndex(s)(p);
   const contactList = contacts.length > 0 && (
     <div>
-      <h3>Enrollment and student contact suggestions</h3>
+      <h3>Payer and enrollment contact suggestions</h3>
       {contacts.map((x) => (
         <p key={x.student}>
           {name(s, x.student)} · Exact {x.reasons.join(' and ')} match
@@ -415,15 +415,16 @@ export default function Activity({ review }: { review: boolean }) {
         <section>
           <h2>Suggested allocations for {s.month}</h2>
           <p>
-            Confirmed household, same receipt month, one open charge, exact amount and no competing exact receipt.
+            Confirmed household, same receipt month and exact total. Review every proposed split before confirming.
           </p>
           {r.suggestions.map((a) => (
-            <p key={a.receipt}>
+            <p key={a.receipt + a.charge}>
               {receiptName(s.receipts.find((p) => p.id === a.receipt)!)} →{' '}
               {chargeName(
                 s,
                 s.charges.find((c) => c.id === a.charge)!,
-              )}
+              )}{' '}
+              · Apply {dollars(a.cents)}
             </p>
           ))}
           <button

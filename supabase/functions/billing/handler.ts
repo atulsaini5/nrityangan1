@@ -166,6 +166,10 @@ const actions = [
   'cover',
   'profile',
   'aliases',
+  'map_payer',
+  'save_payer',
+  'link_payer',
+  'unlink_payer',
   'generate',
   'charge',
   'manual',
@@ -242,6 +246,25 @@ export function createBillingHandler(deps: Dependencies) {
         });
       }
       if (!Number.isSafeInteger(body.version)) return fail('Refresh before editing.');
+      if (action === 'save_payer') {
+        if (
+          typeof body.name !== 'string' ||
+          !body.name.trim() ||
+          body.name.length > 250 ||
+          !Array.isArray(body.aliases) ||
+          body.aliases.length > 50 ||
+          body.aliases.some((a: unknown) => typeof a !== 'string' || a.length > 250) ||
+          (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) ||
+          (body.phone && !/^\+?[\d ().-]{7,40}$/.test(body.phone)) ||
+          (body.venmo && !/^@?[\w.-]{1,99}$/.test(body.venmo))
+        )
+          return fail('Check payer name, aliases, email, phone and Venmo username.');
+      }
+      if (
+        action === 'map_payer' &&
+        (!Array.isArray(body.receipts) || !body.receipts.length || body.receipts.length > 500)
+      )
+        return fail('Choose between 1 and 500 payments from one payer.');
       if (['preview', 'import', 'none', 'cover'].includes(action)) {
         if (
           !sources.includes(body.source) ||

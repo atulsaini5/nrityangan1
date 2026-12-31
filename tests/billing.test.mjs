@@ -17,7 +17,7 @@ async function moduleURL(file, imports = {}) {
   );
 }
 const model = await moduleURL('lib/billing.ts');
-const { report, cents, matches, contactIndex, proposedRecipients, studentYear } = await import(model);
+const { report, cents, matches, contactIndex, payerGroups, proposedRecipients, studentYear } = await import(model);
 const imports = { '../../../lib/billing.ts': model };
 const parser = await moduleURL('supabase/functions/billing/csv.ts', imports);
 const { parseImport } = await import(parser);
@@ -175,7 +175,19 @@ test('admin authorization precedes all data access, including preview and export
     adminKey: () => 'synthetic',
     allowedOrigins: [],
   });
-  for (const action of ['state', 'preview', 'import', 'export', 'manual', 'allocate', 'finalize'])
+  for (const action of [
+    'state',
+    'preview',
+    'import',
+    'export',
+    'manual',
+    'allocate',
+    'finalize',
+    'save_payer',
+    'link_payer',
+    'unlink_payer',
+    'map_payer',
+  ])
     for (const key of ['', 'ordinary']) {
       const res = await handler(request({ action, month: '2026-01' }, key));
       assert.equal(res.status, 401);
@@ -183,6 +195,106 @@ test('admin authorization precedes all data access, including preview and export
     }
   assert.equal((await handler(new Request('https://example.test/billing'))).status, 405);
   assert.equal((await handler(request({ csv: 'x'.repeat(3145728) }))).status, 413);
+});
+test('optional payers, sibling links, historical matching and separate tuition confirmation', async () => {
+  const { db, client } = await createGuestRuntime();
+  try {
+    await db.exec(await fs.readFile('supabase/migrations/20261231000000_billing_reconciliation.sql', 'utf8'));
+    const [{ id: a }, { id: b }] = (
+      await db.query("insert into students(display_name) values('First'),('Second') returning id")
+    ).rows;
+    await db.exec('set role service_role');
+    const handler = createBillingHandler({
+      client: () => client,
+      adminKey: () => 'synthetic',
+      allowedOrigins: [],
+    });
+    const month = '2026-05';
+    let s;
+    const call = (action, p = {}) => handler(request({ month, version: s?.version, action, ...p }));
+    const save = async (action, p) => {
+      const res = await call(action, p);
+      const result = await res.json();
+      assert.equal(res.status, 200, action + ' ' + result.error);
+      s = result;
+    };
+    await save('state');
+    const contact = {
+      student: a,
+      name: 'Guardian',
+      aliases: ['Joint Account'],
+      email: 'test@example.test',
+      phone: '+14255550123',
+      venmo: '@guardian123',
+      method: 'Venmo',
+      is_primary: true,
+    };
+    assert.equal((await call('save_payer', { ...contact, email: 'bad' })).status, 400);
+    await save('save_payer', contact);
+    const payer_id = s.payers[0].id;
+    await save('link_payer', { student: b, payer_id, is_primary: true, relationship: 'Parent' });
+    await save('save_payer', { student: a, name: 'Other', aliases: [], is_primary: true });
+    assert.equal(s.profiles.length, 0);
+    assert.equal(s.payers.length, 2);
+    assert.equal(s.payerLinks.filter((l) => l.is_primary).length, 2);
+    assert.equal(s.payerLinks.find((l) => l.student === a && l.payer === payer_id).is_primary, false);
+    for (const p of [
+      { payer: 'JOINT Account' },
+      { source: 'Venmo', identifier: 'guardian123' },
+      { email: 'TEST@example.test' },
+      { phone: '425-555-0123' },
+    ])
+      assert.equal(contactIndex(s)(p).length, 2);
+    assert.equal(contactIndex(s)({ source: 'Zelle', identifier: 'guardian123' }).length, 0);
+    await save('save_payer', { ...contact, payer_id, name: 'Edited', is_primary: false });
+    assert.equal(contactIndex(s)({ payer: 'edited' }).length, 2);
+    await save('unlink_payer', { student: a, payer_id });
+    assert.equal(contactIndex(s)({ payer: 'edited' })[0].student, b);
+    assert.equal((await call('save_payer', { ...contact, payer_id })).status, 400);
+    const manual = (payer, received, gross = 25000) =>
+      save('manual', { account: 'Check', payer, received, gross, fee: 0 });
+    await manual('Repeat', '2026-01-03');
+    await manual('Repeat', '2026-02-03');
+    await manual('Shared', '2026-05-03');
+    const [repeat, shared] = payerGroups(s);
+    const receipts = repeat.open.map((p) => p.id);
+    const joint = shared.first.id;
+    assert.equal(receipts.length, 2);
+    assert.equal((await call('map_payer', { student: a, receipts: [receipts[0], joint] })).status, 400);
+    await save('map_payer', { student: a, receipts, remember: true });
+    assert.equal(s.receipts.filter((r) => r.recipient === a).length, 2);
+    assert.equal(s.allocations.length, 0);
+    assert.equal(contactIndex(s)({ payer: 'repeat' })[0].student, a);
+    assert.equal((await call('map_payer', { student: b, receipts })).status, 400);
+    const household = 'Family';
+    for (const student of [a, b])
+      await save('profile', {
+        student,
+        household,
+        enabled: true,
+        starts: month,
+        effective: month,
+        rate: 12500,
+        discount: 0,
+      });
+    await save('generate', { quote: s.quote });
+    await save('map_payer', { household, receipts: [joint], remember: true });
+    assert.deepEqual(matches(s, shared.first), [household]);
+    assert.equal(payerGroups(s).flatMap((g) => g.open).length, 0);
+    assert.equal(report(s).outstanding, 25000);
+    const items = report(s).suggestions;
+    assert.deepEqual(
+      items.map((i) => i.cents),
+      [12500, 12500],
+    );
+    const duplicate = { ...s.receipts.find((r) => r.id === joint), id: 'competing' };
+    assert.deepEqual(report({ ...s, receipts: [...s.receipts, duplicate] }).suggestions, []);
+    await save('allocate', { items });
+    assert.equal(report(s).outstanding, 0);
+    assert.equal(s.allocations.length, 2);
+  } finally {
+    await db.close();
+  }
 });
 test('private atomic ledger and end-to-end shared admin workflow', async () => {
   const { db, client, guest: g, before } = await createGuestRuntime();

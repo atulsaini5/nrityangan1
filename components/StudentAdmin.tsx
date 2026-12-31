@@ -6,7 +6,7 @@ import { ClassSession, emptyStudent, Student, validateStudent } from '../lib/stu
 const endpoint = `${(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')}/functions/v1/students`;
 const input = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
 type Summary = Pick<Student, 'id' | 'display_name' | 'current_level' | 'status' | 'kind' | 'needs_review' | 'aliases' | 'version'> & { class_ids?: string[]; academic_years?: string[]; recital_years?: string[]; assignments?: {class_id:string;academic_year:string}[] };
-export default function StudentAdmin({ accessCode, active }: { accessCode: string; active: boolean }) {
+export default function StudentAdmin({ accessCode, active, onPayers }: { accessCode: string; active: boolean; onPayers?: (student:string)=>void }) {
  const [students,setStudents]=useState<Summary[]>([]), [classes,setClasses]=useState<ClassSession[]>([]);
  const [student,setStudent]=useState<Student|null>(null), [original,setOriginal]=useState('');
  const [requests,setRequests]=useState<EnrollmentRequest[]>([]),[view,setView]=useState<'directory'|'enrollments'>('directory');
@@ -74,6 +74,7 @@ export default function StudentAdmin({ accessCode, active }: { accessCode: strin
    {student?<form onSubmit={save} className="min-w-0 rounded-2xl bg-white p-5 shadow-sm sm:p-7">
     <fieldset disabled={busy} className="min-w-0 space-y-6">
      <div><h2 className="font-serif text-2xl">{student.id?student.display_name:'New student'}</h2><p className="mt-1 text-sm text-slate-500">Names appear on linked agendas. Class assignments, certificates and notes are private.</p></div>
+     {student.id&&onPayers&&<button type="button" className="rounded-xl border border-rose-700 px-4 py-2 font-semibold text-rose-800" onClick={()=>onPayers(student.id!)}>Billing contacts &amp; payers</button>}
      <div className="grid gap-4 sm:grid-cols-2">
       <label className="text-sm">Display name<input required maxLength={160} className={input} value={student.display_name} onChange={e=>patch({display_name:e.target.value})}/></label>
       <label className="text-sm">Name on certificate<input maxLength={160} className={input} value={student.certificate_name} onChange={e=>patch({certificate_name:e.target.value})}/></label>

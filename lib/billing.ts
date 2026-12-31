@@ -34,6 +34,16 @@ export type Student = {
   contacts: { name: string; email: string; phone: string }[] | null;
 };
 export type Quote = { student: string; rate: number; discount: number };
+export type Payer = {
+  id: string;
+  name: string;
+  aliases: string[];
+  email: string;
+  phone: string;
+  venmo: string;
+  method: string;
+};
+export type PayerLink = { payer: string; student: string; relationship: string; is_primary: boolean };
 export type Charge = Quote & {
   id: string;
   month: string;
@@ -80,6 +90,8 @@ export type State = {
   month: string;
   version: number;
   students: Student[];
+  payers: Payer[];
+  payerLinks: PayerLink[];
   profiles: {
     student: string;
     household: string;
@@ -136,17 +148,27 @@ function contactKey(value: string) {
   }
   return key;
 }
-// Only linked, approved enrollments and the current private contact participate.
-// Student aliases and free-form memo text are deliberately absent.
+// Approved contacts and deliberately saved payer identities only. Student
+// aliases and free-form memo text are deliberately absent.
 export function contactIndex(s: State) {
   const index = new Map<string, Set<string>>();
+  const saved = new Map<string, Set<string>>();
+  const handles = new Map<string, Set<string>>();
+  const add = (map: Map<string, Set<string>>, key: string, student: string) => {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key)!.add(student);
+  };
+  for (const link of s.payerLinks) {
+    const payer = s.payers.find((x) => x.id === link.payer)!;
+    for (const value of [payer.name, payer.email, payer.phone, ...payer.aliases])
+      add(saved, contactKey(value), link.student);
+    add(handles, normalize(payer.venmo).replace(/^@/, ''), link.student);
+  }
   for (const student of s.students)
     for (const c of student.contacts || []) {
       for (const value of [c.name, c.email, c.phone]) {
-        const key = contactKey(value);
-        if (!key) continue;
-        if (!index.has(key)) index.set(key, new Set());
-        index.get(key)!.add(student.id);
+        if (value) add(index, contactKey(value), student.id);
       }
     }
   return (p: Receipt) => {
@@ -159,13 +181,43 @@ export function contactIndex(s: State) {
         : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key)
           ? 'email'
           : 'name';
-      for (const id of index.get(key) || []) {
-        if (!result.has(id)) result.set(id, new Set());
-        result.get(id)!.add(reason);
+      for (const id of index.get(key) || []) add(result, id, reason);
+      for (const id of saved.get(key) || []) {
+        add(result, id, 'saved payer');
+        if (reason === 'phone' || reason === 'email') add(result, id, reason);
       }
+      if (p.source === 'Venmo')
+        for (const id of handles.get(key.replace(/^@/, '')) || []) add(result, id, 'Venmo username');
     }
     return Array.from(result, ([student, reasons]) => ({ student, reasons: [...reasons] }));
   };
+}
+export function payerGroups(s: State) {
+  const lookup = contactIndex(s);
+  const closed = new Set(s.periods.filter((p) => p.finalized).map((p) => p.month));
+  const locked = new Set(s.batches.filter((b) => closed.has(b.month)).map((b) => b.id));
+  const touched = new Set([...s.allocations.map((a) => a.receipt), ...s.receipts.map((p) => p.linked)]);
+  const groups = new Map<string, Receipt[]>();
+  for (const p of s.receipts.filter(funded)) {
+    const identity = [p.payer?.trim().toLowerCase(), p.identifier, p.email, p.phone];
+    const key = identity.some(Boolean) ? JSON.stringify([p.source, p.account, ...identity]) : p.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(p);
+  }
+  return Array.from(groups, ([key, rows]) => {
+    const first = rows[0];
+    const open = rows.filter(
+      (p) =>
+        !p.recipient &&
+        !p.household &&
+        !touched.has(p.id) &&
+        !closed.has(p.received!.slice(0, 7)) &&
+        !(p.batch && locked.has(p.batch)),
+    );
+    const candidates = lookup(first);
+    const households = matches(s, first);
+    return { key, first, rows, open, candidates, households, total: rows.reduce((v, p) => v + p.gross!, 0) };
+  }).sort((a, b) => b.open.length - a.open.length || b.total - a.total);
 }
 export function proposedRecipients(s: State) {
   const lookup = contactIndex(s);
@@ -283,19 +335,23 @@ export function report(s: State) {
       householdCredit,
     };
   });
-  // Only explicit receipt matches qualify. Exclude competing receipts and other open months.
+  // Suggest a split only when the entire household balance is an exact match.
+  // Require separate confirmation and exclude competing receipts and open months.
   const candidates = s.receipts.flatMap((r) => {
     if (!r.household || !available(r) || available(r) !== r.gross || r.received?.slice(0, 7) !== month) return [];
     const open = s.charges.filter(
       (c) => due(c) > 0 && s.profiles.some((p) => p.student === c.student && p.household === r.household),
     );
-    return open.length === 1 &&
-      (!r.recipient || r.recipient === open[0].student) &&
-      open[0].month === month &&
-      open[0].category === 'tuition' &&
-      due(open[0]) === available(r)
-      ? [{ receipt: r.id, charge: open[0].id, cents: available(r) }]
-      : [];
+    if (
+      !open.length ||
+      open.some(
+        (c) => c.month !== month || c.category !== 'tuition' || (r.recipient && r.recipient !== c.student),
+      ) ||
+      new Set(open.map((c) => c.student)).size !== open.length ||
+      balance(open) !== available(r)
+    )
+      return [];
+    return open.map((c) => ({ receipt: r.id, charge: c.id, cents: due(c) }));
   });
   const suggestions = candidates.filter((a) => candidates.filter((b) => b.charge === a.charge).length === 1);
   return {
