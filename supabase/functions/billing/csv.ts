@@ -10,17 +10,33 @@ import {
 } from '../../../lib/billing.ts';
 
 const names: Record<(typeof fields)[number], string[]> = {
-  date: ['date', 'datetime', 'date time', 'transaction date', 'posting date', 'posted date', 'completed date'],
+  date: [
+    'date',
+    'datetime',
+    'date time',
+    'transaction date',
+    'posting date',
+    'posted date',
+    'completed date',
+    'effective date',
+  ],
   time: ['time'],
   zone: ['time zone', 'timezone'],
-  external: ['transaction id', 'id', 'confirmation number', 'reference number', 'reference'],
+  external: [
+    'transaction id',
+    'id',
+    'confirmation or transaction number',
+    'confirmation number',
+    'reference number',
+    'reference',
+  ],
   related: ['reference txn id', 'related transaction id', 'original transaction id'],
   payer: ['from', 'name', 'payer', 'sender', 'sender name', 'counterparty', 'description'],
   identifier: ['from email address', 'payer email', 'email', 'username', 'from username', 'phone'],
   email: ['from email address', 'payer email', 'sender email', 'email', 'email address'],
   phone: ['from phone number', 'payer phone', 'sender phone', 'phone', 'phone number'],
   memo: ['note', 'memo', 'description', 'subject', 'transaction description', 'item title'],
-  type: ['type', 'transaction type', 'transaction'],
+  type: ['type', 'transaction type', 'transaction', 'payment type'],
   status: ['status', 'transaction status'],
   currency: ['currency', 'currency code'],
   gross: ['gross', 'amount (total)', 'amount', 'transaction amount', 'credit', 'deposit'],
@@ -64,9 +80,25 @@ function records(input: string) {
   if (result.length > 2010) throw Error('Split this file into at most 2,000 activity rows.');
   return result;
 }
+const pacific = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' });
+const wallClocks = new Map(
+  ['America/Los_Angeles', 'America/New_York'].map((timeZone) => [
+    timeZone.toUpperCase(),
+    new Intl.DateTimeFormat('sv-SE', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }),
+  ]),
+);
 function dateOf(raw: string, zone: string, order: string) {
   const match =
-    /^(\d{1,4})[-/](\d{1,2})[-/](\d{1,4})(?:[T ](\d{1,2}):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(AM|PM)?\s*(Z|[+-]\d\d:?\d\d|[A-Z]{2,4})?)?$/i.exec(
+    /^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})(?:[T ](\d{1,2}):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(AM|PM)?\s*(Z|[+-]\d\d:?\d\d|[A-Z]{2,4})?)?$/i.exec(
       raw,
     );
   if (!match) throw Error('Check date and time.');
@@ -85,13 +117,35 @@ function dateOf(raw: string, zone: string, order: string) {
   const hour = ampm ? (+hr % 12) + (/pm/i.test(ampm) ? 12 : 0) : +hr;
   const local = day + 'T' + String(hour).padStart(2, '0') + ':' + min + ':' + (sec || '00');
   const z = (tz || zone).toUpperCase();
+  const clock = wallClocks.get(z);
+  if (clock) {
+    // Round-trip both possible offsets. Never choose silently at DST gaps or folds.
+    const offsets = z === 'AMERICA/LOS_ANGELES' ? ['-07:00', '-08:00'] : ['-04:00', '-05:00'];
+    const instants = offsets
+      .map((offset) => new Date(local + offset))
+      .filter((d) => clock.format(d).replace(' ', 'T') === local);
+    if (instants.length !== 1) throw Error('Ambiguous or nonexistent local time. Supply an explicit offset.');
+    return pacific.format(instants[0]);
+  }
   const offset =
     ({ UTC: 'Z', GMT: 'Z', PST: '-08:00', PDT: '-07:00', EST: '-05:00', EDT: '-04:00' } as Record<string, string>)[
       z
     ] || z;
   if (!/^(Z|[+-]\d\d:?\d\d)$/.test(offset) || !Number.isFinite(Date.parse(local + offset)))
     throw Error('Specify a UTC offset or supported time zone.');
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(new Date(local + offset));
+  return pacific.format(new Date(local + offset));
+}
+// This is a payments export, not a signed account ledger. "Paid" and a
+// positive amount occur on both sides of the transaction.
+function bankActivity(row: Payment, to: string, from: string) {
+  const type = normalize(row.type);
+  if (type === 'between my bofa accounts') return ['transfer', 'Transfer between own accounts'];
+  if (['bank of america bills', 'other bills'].includes(type)) return ['excluded', 'Bill payment'];
+  if (!/^zelle®?$/.test(type)) return ['review', 'Check bank payment type'];
+  const ownAccount = /\s-\s*\d{4}$/.test(from);
+  if (ownAccount && to) return ['excluded', 'Outgoing Zelle payment'];
+  if (!from || ownAccount || to || !row.gross || row.gross < 0) return ['review', 'Check Zelle direction'];
+  return ['payment', 'Incoming Zelle pattern · sender present and To blank'];
 }
 function classify(r: Payment, source: string) {
   const info = [r.type, r.memo, r.payer].join(' ');
@@ -150,6 +204,19 @@ export async function parseImport(
   if (start < 0) throw Error('Map date and gross to exact column headings, then preview again.');
   const headers = lines[start],
     idx = indexes(headers);
+  const labels = headers.map(normalize);
+  const has = (...columns: string[]) => columns.every((k) => labels.includes(k));
+  const paymentsExport =
+    source === 'Zelle' &&
+    has('payment type', 'from', 'to', 'effective date', 'confirmation or transaction number', 'amount', 'status');
+  const statement = source === 'Venmo' && has('id', 'datetime', 'from', 'to', 'amount (total)', 'type', 'status');
+  const balanceColumns = [
+    'beginning balance',
+    'ending balance',
+    'statement period venmo fees',
+    'year to date venmo fees',
+    'disclaimer',
+  ];
   for (const f of fields) {
     if (map.columns[f] && idx[f] < 0) throw Error('Column not found for ' + f + '.');
     if (idx[f] >= 0 && headers.map(normalize).lastIndexOf(normalize(headers[idx[f]])) !== idx[f])
@@ -163,6 +230,12 @@ export async function parseImport(
     if (i <= start) continue;
     const get = (f: (typeof fields)[number]) => raw[idx[f]]?.trim() || '';
     if (
+      statement &&
+      raw.length === headers.length &&
+      raw.every((v, j) => !v.trim() || balanceColumns.includes(labels[j]))
+    )
+      continue;
+    if (
       /^(total(s)?|summary|beginning balance|ending balance|account statement)(\b|:)/i.test(
         raw.find((v) => v.trim())!.trim(),
       ) &&
@@ -170,6 +243,7 @@ export async function parseImport(
     )
       continue;
     const status = normalize(get('status'));
+    const issuedTransfer = statement && status === 'issued' && /^(standard|instant) transfer$/i.test(get('type'));
     const r: PreviewRow = {
       line: i + 1,
       raw,
@@ -187,9 +261,11 @@ export async function parseImport(
       type: get('type'),
       currency: get('currency').toUpperCase() || (map.usd ? 'USD' : ''),
       status:
-        /^(completed?|posted|settled|success(ful)?)$/.test(status) || (!status && map.posted)
+        /^(completed?|posted|settled|success(ful)?)$/.test(status) ||
+        (!status && map.posted) ||
+        (paymentsExport && ['paid', 'received'].includes(status))
           ? 'completed'
-          : /^(pending|processing|held|on hold)$/.test(status)
+          : issuedTransfer || /^(pending|processing|held|on hold)$/.test(status)
             ? 'pending'
             : /^(failed|denied|declined)$/.test(status)
               ? 'failed'
@@ -220,7 +296,14 @@ export async function parseImport(
       if (r.status === 'unknown') throw Error('Check provider status or confirm posted export.');
       if (!r.payer && !r.identifier && !r.email && !r.phone && !r.memo && !r.external)
         throw Error('Missing payer or reference.');
-      [r.kind, r.reason] = classify(r, source);
+      [r.kind, r.reason] = paymentsExport
+        ? bankActivity(r, raw[labels.indexOf('to')].trim(), raw[labels.indexOf('from')].trim())
+        : classify(r, source);
+      if (statement && r.gross < 0 && r.kind === 'review' && /^(payment|merchant transaction)$/i.test(r.type)) {
+        r.kind = 'excluded';
+        r.reason = 'Outgoing Venmo ' + normalize(r.type);
+      }
+      if (issuedTransfer) r.reason = 'Issued Venmo transfer';
       r.fingerprint = JSON.stringify([r.received, normalize(r.payer || r.identifier), r.gross, r.currency]);
       const old = r.external && ids.get(r.external);
       if (old) {

@@ -117,8 +117,18 @@ export default function Import() {
             </select>
           </label>
           <label>
-            Missing time zone · UTC offset
-            <input placeholder="-08:00" value={map.zone} onChange={(e) => change({ zone: e.target.value })} />
+            Missing time zone · confirm source
+            <input
+              list="billing-zones"
+              placeholder="Zone or UTC offset"
+              value={map.zone}
+              onChange={(e) => change({ zone: e.target.value.trim() })}
+            />
+            <datalist id="billing-zones">
+              <option value="UTC" />
+              <option value="America/Los_Angeles" />
+              <option value="America/New_York" />
+            </datalist>
           </label>
         </div>
         <label>
@@ -163,6 +173,12 @@ export default function Import() {
             to Pacific
           </h3>
           <p>Headers · {parsed.headers.join(' / ')}</p>
+          {source === 'Zelle' && parsed.headers.some((h) => h.trim().toLowerCase() === 'effective date') && (
+            <p>
+              Check direction before confirming. In bank payment history, even money sent may show a positive
+              amount. Compare the From and To columns with the classification.
+            </p>
+          )}
           {previewTotals(parsed.rows).map(([k, v]) => (
             <p key={k}>
               {k} · {v.count} rows · {k.endsWith('· USD') ? dollars(v.amount) : v.amount + ' minor units'}

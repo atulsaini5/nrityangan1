@@ -83,6 +83,84 @@ test('CSV preambles, quoted notes, money, provider formats, mapping, dates and t
   }
   assert.equal(csvCell('  =1+1'), '"\'  =1+1"');
 });
+test('payment history uses effective dates and direction, not the sign or Paid status alone', async () => {
+  const columns =
+    'Payment Type,Frequency,From,To,Amount Type,Amount,Additional Amount,Setup Date,Status,Effective Date,Confirmation or Transaction Number,Reference Number,Canceled Date or Failed Date,Reason for Cancellation';
+  const line = (type, from, to, status, id) =>
+    [type, 'Immediate', from, to, '', '$ 42.55', '', '02.27.2026', status, '03.01.2026', id, '', '', ''].join(',');
+  const csv = [
+    columns,
+    line('Zelle®', 'Test Sender', '', 'Paid', 'X1'),
+    line('Zelle®', 'Test Sender', '', 'Paid', 'X2'),
+    line('Zelle®', 'Example Account - 0000', 'Other Person', 'Paid', 'X3'),
+    line('Other Bills', 'Example Account - 0000', 'Vendor', 'Paid', 'X4'),
+    line('Bank of America Bills', 'Example Account - 0000', 'Vendor', 'Received', 'X5'),
+    line('Between My BofA accounts', 'Example Account - 0000', 'Checking', 'Completed', 'X6'),
+    line('Zelle®', 'Unknown', 'Someone', 'Paid', 'X7'),
+    line('Zelle®', 'Example Account - 0000', '', 'Paid', 'X8'),
+  ].join('\r\n');
+  const { rows } = await parseImport(csv, 'Zelle', 'example', { ...mapping, usd: true }, empty);
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['payment', 'payment', 'excluded', 'excluded', 'excluded', 'transfer', 'review', 'review'],
+  );
+  assert.equal(rows[0].received, '2026-03-01');
+  assert.equal(rows[0].original, '03.01.2026');
+  assert.equal(rows[0].external, 'X1');
+  assert.equal(rows[1].external, 'X2');
+  assert.equal(rows[0].gross, 4255);
+  assert.equal(rows[0].fee, null);
+  assert.equal(rows[0].net, null);
+  assert.ok(
+    (await parseImport(csv, 'Zelle', 'example', { ...bank, order: 'ISO' }, empty)).rows.every(
+      (r) => r.kind === 'invalid',
+    ),
+  );
+});
+test('Venmo balance lines, transfer status and explicitly selected seasonal zones', async () => {
+  const columns =
+    ',ID,Datetime,Type,Status,Note,From,To,Amount (total),Amount (fee),Beginning Balance,Ending Balance,Statement Period Venmo Fees,Year to Date Venmo Fees,Disclaimer';
+  const line = (id, date, type, status, amount) =>
+    ['', id, date, type, status, '', 'Test', 'Studio', amount, '', '', '', '', '', ''].join(',');
+  const csv = [
+    'Account Statement',
+    columns,
+    ',,,,,,,,,,$0.00,,,,',
+    line('0000123456789012345', '2026-07-01T07:30:00', 'Payment', 'Complete', '+ $42.55'),
+    line('b', '2026-01-01T07:30:00', 'Payment', 'Complete', '+ $10.00'),
+    line('c', '2026-01-02T12:00:00', 'Payment', 'Complete', '- $10.00'),
+    line('d', '2026-01-03T12:00:00', 'Merchant Transaction', 'Complete', '- $8.00'),
+    line('e', '2026-01-04T12:00:00', 'Standard Transfer', 'Issued', '- $20.00'),
+    ',,,,,,,,,,,$14.55,$0.00,$0.00,"Example, only"',
+  ].join('\n');
+  const parse = async (zone) =>
+    (await parseImport(csv, 'Venmo', 'example', { ...mapping, zone, usd: true }, empty)).rows;
+  const rows = await parse('UTC');
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['payment', 'payment', 'excluded', 'excluded', 'transfer'],
+  );
+  assert.equal(rows[0].external, '0000123456789012345');
+  assert.equal(rows[0].fee, null);
+  assert.equal(rows[0].received, '2026-07-01');
+  assert.equal(rows[1].received, '2025-12-31');
+  assert.equal((await parse('America/Los_Angeles'))[1].received, '2026-01-01');
+  assert.equal((await parse('America/New_York'))[0].received, '2026-07-01');
+  assert.ok((await parse('')).every((r) => r.kind === 'invalid'));
+  const dst = await parseImport(
+    [
+      columns,
+      ...['2026-03-08T02:30:00', '2026-11-01T01:30:00'].map((d, i) =>
+        line('dst' + i, d, 'Payment', 'Complete', '+ $10.00'),
+      ),
+    ].join('\n'),
+    'Venmo',
+    'a',
+    { ...bank, zone: 'America/Los_Angeles' },
+    empty,
+  );
+  assert.ok(dst.rows.every((r) => r.kind === 'invalid' && r.reason.includes('offset')));
+});
 const request = (body, key = 'synthetic') =>
   new Request('https://example.test/billing', {
     method: 'POST',
