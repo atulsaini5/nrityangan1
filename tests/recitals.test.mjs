@@ -27,6 +27,7 @@ test('every published recital has unique year, existing assets and valid artist 
     if (row.promo) {
       for (const asset of [row.promo.src, row.promo.poster]) assert.ok(readFileSync(new URL(`../public${asset}`, import.meta.url)).length);
     }
+    if (row.guestArtistsPromo) assert.ok(readFileSync(new URL(`../public${row.guestArtistsPromo}`, import.meta.url)).length);
     if (row.archive) {
       if (row.archive.programPages) {
         for (const asset of [row.archive.programPdf, row.archive.announcementPdf, ...row.archive.programPages]) {
