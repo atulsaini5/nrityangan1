@@ -337,6 +337,56 @@ test('monthly import is atomic, links first payments and applies three sources a
     await db.close();
   }
 });
+test('student payment grid compares receipts to effective rates without implying tuition was applied', () => {
+  const student = { id: 'a', status: 'active', default_rate: 12500 };
+  const s = {
+    students: [student],
+    rates: [{ student: 'a', effective: '2026-04', rate: 15000, discount: 2500 }],
+    profiles: [
+      {
+        student: 'a',
+        inferred: true,
+        enabled: true,
+        starts: '2026-02',
+        ends: '2026-06',
+        pauses: ['2026-03'],
+        holds: [],
+      },
+    ],
+    allocations: [],
+    charges: [{ id: 'charge', student: 'a', category: 'tuition', month: '2026-06', rate: 10000, discount: 1000 }],
+    receipts: [
+      ['02', 12500],
+      ['04', 7500],
+      ['05', 5000],
+      ['05', 7500],
+      ['06', 9000],
+      ['07', 10000],
+    ].map(([month, gross], i) => ({ id: String(i), recipient: 'a', received: '2026-' + month + '-01', gross })),
+  };
+  const [row] = studentYear(
+    s,
+    {
+      students: [{ ...student, profile: s.profiles[0] }],
+      available: (r) => r.gross,
+      paid: () => 0,
+      due: (c) => c.rate - c.discount,
+    },
+    '2026',
+  );
+  assert.equal(row.cells.length, 12);
+  assert.deepEqual(
+    row.cells.slice(0, 7).map((c) => c.marker),
+    ['none', 'covered', 'none', 'below', 'covered', 'covered', 'received'],
+  );
+  assert.equal(row.cells[0].status, 'Before');
+  assert.equal(row.cells[2].status, 'Paused');
+  assert.equal(row.cells[3].received, 7500);
+  assert.equal(row.cells[4].received, 12500);
+  assert.equal(row.cells[5].expected, 9000);
+  assert.equal(row.cells[5].status, 'Open');
+  assert.equal(row.cells[5].paid, 0);
+});
 test('optional payers, sibling links, historical matching and separate tuition confirmation', async () => {
   const { db, client } = await createGuestRuntime();
   try {

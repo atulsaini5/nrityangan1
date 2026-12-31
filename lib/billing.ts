@@ -398,6 +398,9 @@ export function studentYear(s: State, r: ReturnType<typeof report>, year: string
   const months = Array.from({ length: 12 }, (_, i) => year + '-' + String(i + 1).padStart(2, '0'));
   return r.students.map((student) => {
     const p = student.profile;
+    const rates = s.rates
+      .filter((rate) => rate.student === student.id)
+      .sort((a, b) => b.effective.localeCompare(a.effective));
     const cells = months.map((month) => {
       const key = student.id + month;
       const c = tuition.get(key);
@@ -424,7 +427,27 @@ export function studentYear(s: State, r: ReturnType<typeof report>, year: string
                   : !p.enabled || student.status !== 'active'
                     ? 'Off'
                     : 'Unposted';
-      return { month, paid, due, status, received: totals.get(key) || 0 };
+      // Receipts can cover other months, fees or siblings. Compare them with
+      // that month's rate without treating them as tuition allocations.
+      const rate = rates.find((x) => x.effective <= month);
+      const expected = c
+        ? c.rate - c.discount
+        : status !== 'Unposted'
+          ? null
+          : rate
+            ? rate.rate - rate.discount
+            : p?.inferred
+              ? (student.default_rate ?? null)
+              : null;
+      const received = totals.get(key) || 0;
+      const marker: 'none' | 'received' | 'below' | 'covered' = !received
+        ? 'none'
+        : !expected
+          ? 'received'
+          : received < expected
+            ? 'below'
+            : 'covered';
+      return { month, paid, due, status, received, expected, marker };
     });
     return { student, cells };
   });

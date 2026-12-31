@@ -4,6 +4,10 @@ Open **Admin → Billing** with the existing shared code. This is a private USD 
 
 ## Start here each month
 
+For a January–December grid, open **Admin → Billing → Student payments**. Students with linked payments appear first. Use the year arrows, search, or select **With payments only**. The same grid is available under **Students → Year view**. Green means the amount received reached the monthly rate, amber means less was received, and gray means there is no applicable rate for comparison. Blue pause marks show confirmed pauses. A dash means no money was linked for that month. Switch to **Tuition months** for the amounts applied to recorded charges.
+
+Posting tuition records the amount owed. It does not charge an account or send a bill. For example, recording $125 of May tuition and applying $75 to it leaves $50 due. A $75 receipt by itself does not establish a balance.
+
 1. Go to **Admin → Billing → Monthly Tuition**. Pick a month. The four summary cards filter the list. Choose **All students** to include paid and waived students, or search for a student, parent or payer. Open a student to see receipts from all months, change tuition settings, record a payment or correct an allocation.
 2. Choose **Import payments**. Drop one or more CSVs together. The importer recognizes supported statement headers and reuses settings for the same provider, account and layout. Choose the provider when prompted. Confirm any missing time zone, ambiguous dates, currency or missing status. Use **Advanced settings** for a second account, custom columns or original rows.
 3. Choose **Review matches**. Check every suggested name before confirming. Select a student or split a payment across posted tuition charges. Clear the individual student to split across siblings. A single-student remainder stays linked. A family split must account for the entire payment. A month from a description is only a suggestion. Open **All incoming** to change a draft match.
