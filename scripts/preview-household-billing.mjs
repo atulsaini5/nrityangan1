@@ -11,10 +11,11 @@ async function moduleURL(path, imports={}) {
 }
 const model=await moduleURL('lib/billing.ts');
 const household=await moduleURL('lib/householdBilling.ts',{'./billing.ts':model});
+const payments=await moduleURL('lib/paymentDashboard.ts',{'./billing.ts':model});
 const csv=await moduleURL('supabase/functions/billing/csv.ts',{'../../../lib/billing.ts':model});
-const {createBillingHandler}=await import(await moduleURL('supabase/functions/billing/handler.ts',{'../../../lib/billing.ts':model,'../../../lib/householdBilling.ts':household,'./csv.ts':csv}));
+const {createBillingHandler}=await import(await moduleURL('supabase/functions/billing/handler.ts',{'../../../lib/billing.ts':model,'../../../lib/householdBilling.ts':household,'../../../lib/paymentDashboard.ts':payments,'./csv.ts':csv}));
 const {db,client}=await createGuestRuntime();
-for(const f of ['20261231000000_billing_reconciliation.sql','20261231220000_billing_monthly_import.sql','20261231223000_billing_households.sql','20261231230000_household_tuition_control.sql']) await db.exec(await fs.readFile('supabase/migrations/'+f,'utf8'));
+for(const f of ['20261231000000_billing_reconciliation.sql','20261231220000_billing_monthly_import.sql','20261231223000_billing_households.sql','20261231230000_household_tuition_control.sql','20261231233000_individual_payment_dashboard.sql']) await db.exec(await fs.readFile('supabase/migrations/'+f,'utf8'));
 let s=(await client.rpc('billing_state',{m:'2026-12'})).data;
 async function save(action,p={}) {
   const r=await client.rpc('billing_control',{p:{action,month:'2026-12',version:s.version,student_version:s.studentVersions?.[p.student],...p}});

@@ -8,7 +8,7 @@ import {
   type Charge,
 } from '../../../lib/billing.ts';
 import { parseImport, prepareStatements, type Statement } from './csv.ts';
-import { householdCsv } from '../../../lib/householdBilling.ts';
+import { paymentCsv } from '../../../lib/paymentDashboard.ts';
 
 export function csvCell(value: unknown) {
   let v = String(value ?? '');
@@ -187,6 +187,7 @@ const actions = [
   'control_household', 'control_student', 'control_status', 'control_manual', 'control_correct',
   'control_refund', 'control_undo', 'control_void_import', 'control_import',
   'control_payer',
+  'control_status_many',
 ];
 export function createBillingHandler(deps: Dependencies) {
   return async (req: Request) => {
@@ -250,7 +251,7 @@ export function createBillingHandler(deps: Dependencies) {
       if (action === 'export') {
         if (!['student', 'month', 'payments', 'household_year'].includes(body.mode)) return fail('Choose an export.');
         const state = await read();
-        return new Response(body.mode === 'household_year' ? householdCsv(state, month.slice(0, 4)) : exportCsv(state, body.mode, body.student), {
+        return new Response(body.mode === 'household_year' ? paymentCsv(state, month.slice(0, 4)) : exportCsv(state, body.mode, body.student), {
           headers: {
             ...headers,
             'Content-Type': 'text/csv;charset=utf-8',
@@ -284,7 +285,8 @@ export function createBillingHandler(deps: Dependencies) {
             const row = batch.rows.find(r => r.line === c?.line && r.decision !== 'skip');
             if (!row || seen.has(c.line) || !['review','confirmed','not_tuition','ignored'].includes(c.classification) || (c.remember && c.classification !== 'confirmed') ||
               (c.household && !state.households.some(h => h.household === c.household)) ||
-              (c.classification === 'confirmed' && (!c.household || row.kind !== 'payment' || row.status !== 'completed')))
+              (c.recipient && !state.students.some(t=>t.id===c.recipient)) || (c.household && c.recipient) ||
+              (c.classification === 'confirmed' && ((!c.household && !c.recipient) || row.kind !== 'payment' || row.status !== 'completed')))
               return fail('Check household matches and classifications.');
             seen.add(c.line);
           }
@@ -294,10 +296,11 @@ export function createBillingHandler(deps: Dependencies) {
       }
       if (action === 'control_manual' || (action === 'control_refund' && !body.receipt)) {
         if (!/^20\d\d-\d\d-\d\d$/.test(body.received) || !Number.isSafeInteger(body.amount) || body.amount <= 0 || body.amount > 2147483647 ||
-          (action === 'control_manual' && (!body.household || !['Cash','Check','Zelle','Venmo','PayPal','Other'].includes(body.method))))
+          (action === 'control_manual' && ((!body.household && !body.recipient) || (body.household && body.recipient) || !['Cash','Check','Zelle','Venmo','PayPal','Other'].includes(body.method))))
           return fail('Check household, receipt date, amount and method.');
       }
       if (action === 'control_student' && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160)) return fail('Enter a student name.');
+      if (action === 'control_status_many' && (!Array.isArray(body.items)||!body.items.length||body.items.length>500||new Set(body.items.map((i:any)=>i?.student)).size!==body.items.length||body.items.some((i:any)=>!i||typeof i.student!=='string'||!Number.isInteger(i.version)||!['active','inactive'].includes(i.status)))) return fail('Check selected students and statuses.');
       if (action === 'control_correct' && !['review','confirmed','not_tuition','ignored'].includes(body.classification)) return fail('Choose a classification.');
       if (action === 'save_statements') {
         const files = body.files;

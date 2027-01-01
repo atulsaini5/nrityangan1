@@ -12,8 +12,10 @@ async function moduleURL(path, imports = {}) {
 const model = await moduleURL('lib/billing.ts');
 const householdModel = await moduleURL('lib/householdBilling.ts', {'./billing.ts':model});
 const parser = await moduleURL('supabase/functions/billing/csv.ts', {'../../../lib/billing.ts':model});
-const { householdYear, householdCsv } = await import(householdModel);
-const { createBillingHandler } = await import(await moduleURL('supabase/functions/billing/handler.ts', {'../../../lib/billing.ts':model,'../../../lib/householdBilling.ts':householdModel,'./csv.ts':parser}));
+const { householdYear } = await import(householdModel);
+const paymentModel = await moduleURL('lib/paymentDashboard.ts', {'./billing.ts':model});
+const { paymentCsv, paymentDashboard, wholeDollars }=await import(paymentModel);
+const { createBillingHandler } = await import(await moduleURL('supabase/functions/billing/handler.ts', {'../../../lib/billing.ts':model,'../../../lib/householdBilling.ts':householdModel,'../../../lib/paymentDashboard.ts':paymentModel,'./csv.ts':parser}));
 const mapping = {columns:{},order:'MDY',zone:'',usd:false,posted:false,feeSigned:true};
 const header = 'Date,Time,Time Zone,Name,Type,Status,Currency,Gross,Fee,Net,Transaction ID,Reference Txn ID,Note\n';
 const line = (id, amount=250, type='Payment', date='02/02/2026', status='Completed') => `${date},10:00:00,PST,Parent,${type},${status},USD,${amount},0,${amount},${id},,Tuition for Jan and Feb`;
@@ -35,6 +37,7 @@ test('household migration, receipt totals, lifecycle, corrections, refunds and i
     const mixed=(await db.query("insert into billing_receipts(source,account,received,payer,currency,gross,kind,status,household) values('Manual','Cash','2025-01-10','Costume payer','USD',5000,'payment','completed','Family') returning id")).rows[0].id;
     await db.query('insert into billing_allocations(receipt,charge,cents) values($1,$2,5000)',[mixed,costume]);
     await db.exec(await fs.readFile('supabase/migrations/20261231230000_household_tuition_control.sql','utf8'));
+    await db.exec(await fs.readFile('supabase/migrations/20261231233000_individual_payment_dashboard.sql','utf8'));
     await db.exec('set role service_role');
     const handler = createBillingHandler({client:()=>client,adminKey:()=> 'synthetic',allowedOrigins:[]});
     let s;
@@ -107,7 +110,7 @@ test('household migration, receipt totals, lifecycle, corrections, refunds and i
     assert.equal((await request('control_void_import',{batch:updateBatch.id,voided:true})).status,400,'import undo must not clobber a later correction');
     await save('control_undo',{correction:s.corrections.find(c=>c.receipt===pending.id).id,reason:'Undo later note'});
     assert.equal(householdYear(s,'2026','Sibling Two').total,102500,'search never changes dashboard');
-    const csv=householdCsv(s,'2026'); assert.match(csv,/Example family/); assert.match(csv,/1,025\.00/);
+    const csv=paymentCsv(s,'2026'); assert.match(csv,/Example family/); assert.match(csv,/1,025\.00/);
     const exported=await request('export',{mode:'household_year'}); assert.equal(await exported.text(),csv);
     await save('control_refund',{original:incoming.id,received:'2027-01-02',amount:5000,note:'Cross-year refund'});
     assert.equal(householdYear(s,'2026').total,102500); assert.equal(householdYear(s,'2027').total,-5000);
@@ -118,6 +121,36 @@ test('household migration, receipt totals, lifecycle, corrections, refunds and i
     assert.equal(s.receipts.find(p=>p.id===refund.id).linked,null,'cancelled refund link remains in audit, outside the refund cap');
     await save('control_refund',{original:incoming.id,received:'2027-01-03',amount:25000,note:'Actual full refund'});
     assert.equal(householdYear(s,'2027').total,-25000);
+    await save('control_student',{name:'Individual student',household:''});
+    const individual=s.students.find(t=>t.name==='Individual student');
+    assert.equal(s.members.some(m=>m.student===individual.id),false);
+    await save('control_manual',{recipient:individual.id,received:'2026-06-02',amount:12550,method:'Cash',note:'Individual receipt'});
+    const individualReceipt=s.receipts.find(p=>p.recipient===individual.id);
+    const beforeStatus=paymentDashboard(s,'2026');
+    assert.equal(beforeStatus.allRows.find(r=>r.id==='student:'+individual.id).monthly[5],12550);
+    const priorPeople=s.students.filter(t=>t.id===individual.id||t.id===students[0].id);
+    const statusItems=priorPeople.map(t=>({student:t.id,version:s.studentVersions[t.id],status:'inactive'}));
+    const stale=statusItems.map((t,i)=>({...t,version:t.version+(i===1?1:0)}));
+    assert.equal((await request('control_status_many',{items:stale,effective:'2026-06-03'})).status,409);
+    await save('state');
+    assert.ok(priorPeople.every(t=>s.students.find(x=>x.id===t.id).status===t.status),'bulk status changes roll back together');
+    await save('control_status_many',{items:statusItems,effective:'2026-06-03'});
+    let dashboard=paymentDashboard(s,'2026');
+    assert.equal(dashboard.total,beforeStatus.total);
+    assert.equal(dashboard.allRows.find(r=>r.id==='student:'+individual.id).active,false);
+    assert.equal(dashboard.allRows.find(r=>r.id==='student:'+individual.id).cells[5][0].id,individualReceipt.id);
+    assert.ok(paymentCsv(s,'2026').includes('Individual student'));
+    await save('control_status_many',{items:statusItems.map(t=>({...t,version:s.studentVersions[t.student],status:'active'})),effective:'2026-06-04'});
+    assert.equal(paymentDashboard(s,'2026').total,beforeStatus.total);
+    await save('control_correct',{receipt:individualReceipt.id,household:'Family',classification:'confirmed',reason:'Correct target',note:''});
+    assert.equal(s.receipts.find(p=>p.id===individualReceipt.id).recipient,null);
+    await save('control_undo',{correction:s.corrections.find(c=>c.receipt===individualReceipt.id).id,reason:'Restore individual match'});
+    assert.equal(s.receipts.find(p=>p.id===individualReceipt.id).recipient,individual.id);
+    await save('control_refund',{original:individualReceipt.id,received:'2026-07-01',amount:550,note:'Partial refund'});
+    assert.equal(paymentDashboard(s,'2026').allRows.find(r=>r.id==='student:'+individual.id).total,12000);
+    await upload(header+line('individual-import',120),[{line:2,recipient:individual.id,classification:'confirmed',remember:false}]);
+    assert.equal(s.receipts.find(p=>p.external==='individual-import').recipient,individual.id);
+    assert.equal(paymentDashboard(s,'2026').allRows.find(r=>r.id==='student:'+individual.id).total,24000);
     assert.equal((await request('state',{},'bad')).status,401);
     await db.exec('reset role');
     assert.ok((await db.query('select count(*) n from billing_audit')).rows[0].n>0);
@@ -130,10 +163,32 @@ test('household migration, receipt totals, lifecycle, corrections, refunds and i
   } finally { await db.close(); }
 });
 
-test('main Billing surface has one receipt year table and roster-only inactive section', async () => {
+test('main Billing surface has compact receipt lists with inactive payment history', async () => {
   const main=await fs.readFile('components/BillingAdmin.tsx','utf8');
   const page=await fs.readFile('components/billing/HouseholdYear.tsx','utf8');
   assert.match(main, /HouseholdYear/); assert.doesNotMatch(main,/const tabs|<Overview|<Monthly/);
-  assert.match(page, /Inactive students/); assert.doesNotMatch(page,/<details open/);
+  const lists=await fs.readFile('components/billing/ReceiptLists.tsx','utf8');
+  assert.match(lists,/Active Students/); assert.match(lists,/Inactive Households/); assert.match(lists,/open=\{active\}/);
   assert.doesNotMatch(page,/amounts due|overdue|projection|invoice|expected revenue/i);
+  assert.doesNotMatch(page,/receipt-chart|selectedMonth|Household Tuition \/ month/);
+});
+
+test('individual and shared payment rows retain exact receipts across status and search',()=>{
+  const s={students:[{id:'a',name:'Alone',status:'active'},{id:'b',name:'Sibling',status:'active'},{id:'c',name:'Returning',status:'inactive'}],households:[{household:'H',display_name:'Shared home'}],members:[{student:'b',household:'H'},{student:'c',household:'H'}],profiles:[],batches:[],payers:[],payerLinks:[],allocations:[],charges:[],receipts:[]};
+  const p=(id,extra)=>({id,kind:'payment',status:'completed',currency:'USD',received:'2026-02-01',gross:12550,tuition_state:'review',...extra});
+  s.receipts=[p('one',{recipient:'a'}),p('two',{recipient:'b'}),p('three',{household:'H',gross:25000,tuition_state:'confirmed'}),p('unknown',{}),p('payout',{kind:'transfer'}),p('other',{recipient:'a',tuition_state:'not_tuition'}),p('refund',{kind:'refund',linked:'one',received:'2026-03-01',gross:-550})];
+  let d=paymentDashboard(s,'2026');
+  assert.equal(d.total,49550); assert.equal(d.allRows.length,2);
+  assert.equal(d.allRows.find(r=>r.id==='household:H').total,37550);
+  assert.equal(d.allRows.reduce((sum,r)=>sum+r.total,0),d.total);
+  assert.equal(d.entries.length,4); assert.equal(d.review.length,1);
+  assert.equal(d.inactiveMembers[0].id,'c');
+  assert.equal(wholeDollars(12550),'$126'); assert.equal(wholeDollars(12500),'$125');
+  for(const t of s.students)t.status='inactive';
+  d=paymentDashboard(s,'2026');
+  assert.ok(d.allRows.every(r=>!r.active)); assert.equal(d.total,49550);
+  assert.equal(d.allRows.find(r=>r.id==='student:a').cells[1][0].id,'one');
+  const filtered=paymentDashboard(s,'2026','Alone');
+  assert.equal(filtered.rows.length,1); assert.equal(filtered.total,d.total);
+  const csv=paymentCsv(s,'2026'); assert.match(csv,/Inactive/); assert.match(csv,/495\.50/); assert.doesNotMatch(csv,/Tuition \/ month/);
 });
