@@ -99,3 +99,8 @@
     @apply inline-block w-24 font-semibold text-xs text-slate-500;
   }
 }
+
+/* Keep receipt amounts readable while the year table scrolls horizontally. */
+.billing .household-year td:nth-child(n+4),
+.billing .household-year th:nth-child(n+4) { min-width: 110px; white-space: nowrap; }
+.billing .household-year button.year-cell { white-space: nowrap; }
