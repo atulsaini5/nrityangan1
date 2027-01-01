@@ -4,12 +4,13 @@ export type Payload = Record<string, unknown>;
 export type Workspace = {
   s: State;
   r: ReturnType<typeof report>;
-  save: (action: string, p: Payload) => void;
-  preview: (p: Payload, done: (v: Preview) => void) => void;
+  save: (action: string, p: Payload) => Promise<boolean>;
+  preview: (p: Payload, done: (v: Preview) => void) => Promise<boolean>;
   download: (mode: string, student?: string) => void;
   error: (message: string) => void;
   discard: () => boolean;
   dirty: () => void;
+  message?: string;
 };
 export const Context = createContext<Workspace | null>(null);
 export const useLedger = () => useContext(Context)!;

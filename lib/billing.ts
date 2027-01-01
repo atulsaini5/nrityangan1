@@ -86,6 +86,8 @@ export type Receipt = Payment &
     household: string | null;
     recipient: string | null;
     linked: string | null;
+    tuition_state?: 'review' | 'confirmed' | 'not_tuition' | 'ignored';
+    note?: string;
   };
 export type PreviewRow = Payment & { line: number; decision: string; raw: string[] };
 export type Preview = { rows: PreviewRow[]; headers: string[]; digest: string; repeated: boolean };
@@ -107,14 +109,19 @@ export type State = {
     holds: string[];
     notes: string;
   }[];
-  households: { household: string; aliases: string[] }[];
+  households: { household: string; aliases: string[]; display_name?: string; monthly_tuition?: number | null }[];
+  members?: { student: string; household: string }[];
+  householdPayers?: { identity: string; household: string }[];
+  studentVersions?: Record<string, number>;
+  statusHistory?: { id: number; student: string; status: string; effective: string; recorded: string; baseline?: boolean }[];
+  corrections?: { id: number; receipt: string; reason: string; created: string; undone: boolean; previous?: Record<string, unknown>; current_value?: Record<string, unknown> }[];
   rates: (Quote & { effective: string })[];
   quote: Quote[];
   charges: Charge[];
   receipts: Receipt[];
   allocations: (Allocation & { id: number; adjustment: string | null; reason: string })[];
   periods: { month: string; finalized: boolean; reason: string }[];
-  batches: (Account & { id: string; digest: string; month: string; mapping: Mapping })[];
+  batches: (Account & { id: string; digest: string; month: string; mapping: Mapping; voided?: boolean })[];
   coverage: (Account & { month: string; activity: string })[];
 };
 

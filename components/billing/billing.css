@@ -61,6 +61,24 @@
 .billing .tuition-grid button.student-link {
   @apply text-rose-800 border-0 bg-transparent p-0 text-left underline;
 }
+.billing .household-scroll { overflow: auto; max-height: 70vh; }
+.billing .household-year { width: 100%; min-width: 1500px; text-align: left; font-variant-numeric: tabular-nums; border-collapse: separate; border-spacing: 0; }
+.billing .household-year th, .billing .household-year td { padding: .65rem; border-bottom: 1px solid #e2e8f0; vertical-align: top; min-width: 85px; }
+.billing .household-year thead th { position: sticky; top: 0; z-index: 2; background: #f8fafc; }
+.billing .household-year tr > :first-child { position: sticky; left: 0; background: white; min-width: 170px; max-width: 230px; z-index: 1; }
+.billing .household-year thead tr > :first-child { z-index: 3; background: #f8fafc; }
+.billing .household-year td:nth-child(2) { min-width: 200px; }
+.billing .household-year td:nth-child(3) { min-width: 170px; }
+.billing .receipt-card { padding: 1rem; border-radius: .75rem; background: #f8fafc; display: flex; flex-direction: column; gap: .5rem; }
+.billing .receipt-card strong { font-size: 1.5rem; color: #0f172a; }
+.billing .receipt-chart { height: 120px; display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); gap: .5rem; align-items: end; }
+.billing .receipt-chart > div { text-align: center; }
+.billing .receipt-bar { background: #9f1239; min-height: 1px; border-radius: 4px 4px 0 0; }
+.billing .refund-bar { background: #64748b; }
+.billing .receipt-badge { border-radius: 999px; background: #e2e8f0; padding: .15rem .4rem; }
+.receipt-dialog { width: min(960px,95vw); max-height: 90vh; overflow: auto; border: 1px solid #cbd5e1; border-radius: 1rem; padding: 1.5rem; }
+.receipt-dialog::backdrop { background: rgb(15 23 42 / .45); }
+.billing .dialog-title { position: sticky; top: -1.5rem; z-index: 5; background: white; padding: .75rem 0; }
 @media (max-width: 900px) {
   .billing .tuition-grid,
   .billing .tuition-grid tbody,

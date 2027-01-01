@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Home, Wallet, BookOpen, CheckCircle2, ClipboardList, ImageUp, Loader2, LockKeyhole, RefreshCw, Users } from 'lucide-react';
+import { Wallet, BookOpen, CheckCircle2, ClipboardList, ImageUp, Loader2, LockKeyhole, RefreshCw, Users } from 'lucide-react';
 import BillingAdmin from '../components/BillingAdmin';
 import ClassAdmin from '../components/ClassAdmin';
 import BlogAdmin from '../components/BlogAdmin';
@@ -19,11 +19,7 @@ const endpoint = `${(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
 const Admin: React.FC = () => {
   const [accessCode, setAccessCode] = useState(() => sessionStorage.getItem('tumam_admin_key') ?? '');
   const [unlocked, setUnlocked] = useState(false);
-  const [openPayers, setOpenPayers] = useState<{student:string; household?:boolean}>();
-  const openHousehold = (student = '') => {
-    setOpenPayers({student, household:true});
-    setSection('billing');
-  };
+  const [openPayers, setOpenPayers] = useState<{student:string}>();
   const [requests, setRequests] = useState<TrialRequest[]>([]);
   const [albums, setAlbums] = useState<string[]>([]);
   const [album, setAlbum] = useState('');
@@ -132,14 +128,13 @@ const Admin: React.FC = () => {
         <p className="mt-1 text-sm text-slate-500">Admin workspace</p>
         <nav aria-label="Admin sections" className="mt-6 flex flex-col gap-2">
           {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} aria-controls={`admin-${id}`} onClick={() => setSection(id)} className={`flex items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition-colors ${section === id ? 'bg-rose-50 text-rose-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><Icon size={20} aria-hidden="true" />{label}</button>)}
-          <button type="button" aria-controls="admin-billing" onClick={()=>openHousehold()} className="flex items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900"><Home size={20} aria-hidden="true" />Households</button>
         </nav>
         <a href="/" className="mt-6 inline-block text-sm text-slate-500 hover:text-rose-700">← Back to website</a>
       </aside>
       <main className="min-w-0 flex-1 p-4 md:p-8">
       <div className="mx-auto max-w-7xl">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div><h1 className="font-serif text-3xl font-bold text-slate-900">{sections.find(item => item.id === section)?.label}</h1><p className="mt-1 text-slate-500">{section === 'billing' ? 'Review tuition and reconcile payments.' : section === 'classes' ? 'Edit schedules and locations, publish classes and manage rosters.' : section === 'students' ? 'Manage student names, classes, levels and certification history.' : section === 'guests' ? 'Manage guest artists, instructors and private invitation links.' : section === 'journal' ? 'Create new blogs and edit your existing stories.' : section === 'photos' ? 'Add photos to your gallery albums.' : 'Manage enquiries and follow up with new students.'}</p></div>
+          <div><h1 className="font-serif text-3xl font-bold text-slate-900">{sections.find(item => item.id === section)?.label}</h1><p className="mt-1 text-slate-500">{section === 'billing' ? 'Track household tuition receipts.' : section === 'classes' ? 'Edit schedules and locations, publish classes and manage rosters.' : section === 'students' ? 'Manage student names, classes, levels and certification history.' : section === 'guests' ? 'Manage guest artists, instructors and private invitation links.' : section === 'journal' ? 'Create new blogs and edit your existing stories.' : section === 'photos' ? 'Add photos to your gallery albums.' : 'Manage enquiries and follow up with new students.'}</p></div>
           {section !== 'billing' && section !== 'journal' && section !== 'students' && section !== 'guests' && section !== 'classes' && <button onClick={load} disabled={busy} className="flex items-center gap-2 rounded-xl bg-white px-4 py-2 shadow-sm"><RefreshCw size={17} /> Refresh</button>}
         </div>
         {message && section !== 'billing' && section !== 'journal' && section !== 'students' && section !== 'guests' && section !== 'classes' && <p role="status" className="mb-6 rounded-xl bg-white p-4 text-sm text-slate-700 shadow-sm">{message}</p>}
@@ -147,7 +142,7 @@ const Admin: React.FC = () => {
         {/* Keep each pane mounted so switching sections preserves unfinished edits and uploads. */}
         <div id="admin-billing" hidden={section !== 'billing'}><BillingAdmin accessCode={accessCode} active={section === 'billing'} openPayers={openPayers}/></div>
         <div id="admin-classes" hidden={section !== 'classes'}><ClassAdmin accessCode={accessCode} active={section === 'classes'} /></div>
-        <div id="admin-students" hidden={section !== 'students'}><StudentAdmin accessCode={accessCode} active={section === 'students'} onHousehold={openHousehold} onPayers={student=>{setOpenPayers({student});setSection('billing')}}/></div>
+        <div id="admin-students" hidden={section !== 'students'}><StudentAdmin accessCode={accessCode} active={section === 'students'} onHousehold={student=>{setOpenPayers({student});setSection('billing')}} onPayers={student=>{setOpenPayers({student});setSection('billing')}}/></div>
         <div id="admin-guests" hidden={section !== 'guests'}><GuestArtistAdmin accessCode={accessCode} active={section === 'guests'} /></div>
         <div id="admin-journal" hidden={section !== 'journal'}><BlogAdmin accessCode={accessCode} /></div>
 

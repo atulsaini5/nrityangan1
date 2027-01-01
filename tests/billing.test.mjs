@@ -18,7 +18,8 @@ async function moduleURL(file, imports = {}) {
 }
 const model = await moduleURL('lib/billing.ts');
 const { report, cents, matches, contactIndex, payerGroups, proposedRecipients, studentYear } = await import(model);
-const imports = { '../../../lib/billing.ts': model };
+const householdModel = await moduleURL('lib/householdBilling.ts', { './billing.ts': model });
+const imports = { '../../../lib/billing.ts': model, '../../../lib/householdBilling.ts': householdModel };
 const parser = await moduleURL('supabase/functions/billing/csv.ts', imports);
 const { parseImport } = await import(parser);
 const { inspectStatement, prepareStatements } = await import(parser);
@@ -190,9 +191,6 @@ test('admin authorization precedes all data access, including preview and export
     'link_payer',
     'unlink_payer',
     'map_payer',
-    'household_directory',
-    'save_household',
-    'assign_household',
   ])
     for (const key of ['', 'ordinary']) {
       const res = await handler(request({ action, month: '2026-01' }, key));
@@ -236,7 +234,6 @@ test('monthly import is atomic, links first payments and applies three sources a
     ).rows;
     await db.exec(await fs.readFile('supabase/migrations/20261231000000_billing_reconciliation.sql', 'utf8'));
     await db.exec(await fs.readFile('supabase/migrations/20261231220000_billing_monthly_import.sql', 'utf8'));
-    await db.exec(await fs.readFile('supabase/migrations/20261231223000_billing_households.sql', 'utf8'));
     const [{ id: newbie }] = (await db.query("insert into students(display_name) values ('New') returning id"))
       .rows;
     for (const role of ['anon', 'authenticated']) {

@@ -29,7 +29,7 @@ type Row = {
   options: { student: string; reasons: string[] }[];
   reason: string;
 };
-function configure(s: State, csv: string, filename: string, provider?: string, label?: string): Upload {
+export function configure(s: State, csv: string, filename: string, provider?: string, label?: string): Upload {
   const info = inspectStatement(csv);
   const source = provider ?? info.source;
   const accounts = [
@@ -46,7 +46,7 @@ function configure(s: State, csv: string, filename: string, provider?: string, l
   if (!info.zone) mapping.zone = '';
   return { filename, csv, source, account, mapping, saved };
 }
-function FileCard({ file, change, remove }: { file: Upload; change: (f: Upload) => void; remove: () => void }) {
+export function FileCard({ file, change, remove }: { file: Upload; change: (f: Upload) => void; remove: () => void }) {
   const { s } = useLedger();
   const { csv, source, account, mapping: m, filename } = file;
   const info = inspectStatement(csv, m.columns);

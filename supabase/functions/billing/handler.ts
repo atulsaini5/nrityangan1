@@ -8,6 +8,7 @@ import {
   type Charge,
 } from '../../../lib/billing.ts';
 import { parseImport, prepareStatements, type Statement } from './csv.ts';
+import { householdCsv } from '../../../lib/householdBilling.ts';
 
 export function csvCell(value: unknown) {
   let v = String(value ?? '');
@@ -160,9 +161,7 @@ type Dependencies = { client: () => any; adminKey: () => string; allowedOrigins:
 const limit = 3 * 1024 * 1024;
 const actions = [
   'state',
-  'household_directory',
-  'save_household',
-  'assign_household',
+  'household_directory', 'save_household', 'assign_household',
   'preview',
   'import',
   'save_statements',
@@ -185,6 +184,9 @@ const actions = [
   'finalize',
   'reopen',
   'export',
+  'control_household', 'control_student', 'control_status', 'control_manual', 'control_correct',
+  'control_refund', 'control_undo', 'control_void_import', 'control_import',
+  'control_payer',
 ];
 export function createBillingHandler(deps: Dependencies) {
   return async (req: Request) => {
@@ -246,8 +248,9 @@ export function createBillingHandler(deps: Dependencies) {
         return reply({ current: result.data || '' });
       }
       if (action === 'export') {
-        if (!['student', 'month', 'payments'].includes(body.mode)) return fail('Choose an export.');
-        return new Response(exportCsv(await read(), body.mode, body.student), {
+        if (!['student', 'month', 'payments', 'household_year'].includes(body.mode)) return fail('Choose an export.');
+        const state = await read();
+        return new Response(body.mode === 'household_year' ? householdCsv(state, month.slice(0, 4)) : exportCsv(state, body.mode, body.student), {
           headers: {
             ...headers,
             'Content-Type': 'text/csv;charset=utf-8',
@@ -257,27 +260,45 @@ export function createBillingHandler(deps: Dependencies) {
       }
       if (!Number.isSafeInteger(body.version)) return fail('Refresh before editing.');
       if (action === 'save_household' || action === 'assign_household') {
-        const validIds = (ids: unknown) =>
-          Array.isArray(ids) &&
-          ids.length <= 1000 &&
-          ids.every((id) => typeof id === 'string' && id.length === 36);
-        if (
-          typeof body.household !== 'string' ||
-          body.household.length > 120 ||
-          typeof body.create !== 'boolean' ||
-          !validIds(body.moves) ||
-          ((action === 'save_household' || body.create) && !body.household.trim())
-        )
-          return fail('Check the household name and membership changes.');
-        if (
-          action === 'save_household' &&
-          (!validIds(body.members) ||
-            !Array.isArray(body.aliases) ||
-            body.aliases.some((a: unknown) => typeof a !== 'string' || a.length > 250))
-        )
-          return fail('Choose students and enter payer names up to 250 characters each.');
+        const validIds = (ids: unknown) => Array.isArray(ids) && ids.length <= 1000 && ids.every(id => typeof id === 'string' && id.length === 36);
+        if (typeof body.household !== 'string' || body.household.length > 120 || typeof body.create !== 'boolean' ||
+          !validIds(body.moves) || ((action === 'save_household' || body.create) && !body.household.trim())) return fail('Check household membership changes.');
+        if (action === 'save_household' && (!validIds(body.members) || !Array.isArray(body.aliases) || body.aliases.some((a: unknown) => typeof a !== 'string' || a.length > 250))) return fail('Check students and payer names.');
         if (action === 'assign_household' && !validIds([body.student])) return fail('Choose a saved student.');
       }
+      if (action === 'control_import') {
+        if (!Array.isArray(body.files) || !body.files.length || body.files.length > 12 || body.files.some((f: Statement) =>
+          !f || !sources.some(x => x === f.source) || typeof f.account !== 'string' || !f.account.trim() || f.account.length > 100 ||
+          typeof f.csv !== 'string' || new TextEncoder().encode(f.csv).length > 1048576)) return fail('Choose up to 12 supported CSV statements.');
+        const state = await read();
+        if (state.version !== body.version) return fail('Refresh and preview again.', 409);
+        let prepared;
+        try { prepared = await prepareStatements(body.files, state); } catch (e) { return fail((e as Error).message); }
+        const files = [];
+        for (const [i, batch] of prepared.entries()) {
+          const original = body.files[i];
+          if (batch.repeated || batch.digest !== original.digest) return fail('Already imported or statement changed. Preview again.', 409);
+          if (!Array.isArray(original.choices)) return fail('Review the preview.');
+          const seen = new Set();
+          for (const c of original.choices) {
+            const row = batch.rows.find(r => r.line === c?.line && r.decision !== 'skip');
+            if (!row || seen.has(c.line) || !['review','confirmed','not_tuition','ignored'].includes(c.classification) || (c.remember && c.classification !== 'confirmed') ||
+              (c.household && !state.households.some(h => h.household === c.household)) ||
+              (c.classification === 'confirmed' && (!c.household || row.kind !== 'payment' || row.status !== 'completed')))
+              return fail('Check household matches and classifications.');
+            seen.add(c.line);
+          }
+          files.push({ ...batch, choices: original.choices });
+        }
+        body = { action, month, version: state.version, files };
+      }
+      if (action === 'control_manual' || (action === 'control_refund' && !body.receipt)) {
+        if (!/^20\d\d-\d\d-\d\d$/.test(body.received) || !Number.isSafeInteger(body.amount) || body.amount <= 0 || body.amount > 2147483647 ||
+          (action === 'control_manual' && (!body.household || !['Cash','Check','Zelle','Venmo','PayPal','Other'].includes(body.method))))
+          return fail('Check household, receipt date, amount and method.');
+      }
+      if (action === 'control_student' && (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 160)) return fail('Enter a student name.');
+      if (action === 'control_correct' && !['review','confirmed','not_tuition','ignored'].includes(body.classification)) return fail('Choose a classification.');
       if (action === 'save_statements') {
         const files = body.files;
         if (
@@ -425,7 +446,7 @@ export function createBillingHandler(deps: Dependencies) {
           return fail('Resolve coverage, activity and tuition preview first.');
       }
       const rpc =
-        action === 'save_statements' || (action === 'manual' && body.student) ? 'billing_import' : 'billing_post';
+        action.startsWith('control_') ? 'billing_control' : action === 'save_statements' || (action === 'manual' && body.student) ? 'billing_import' : 'billing_post';
       const { data, error } = await db.rpc(rpc, { p: body });
       if (!error) return reply(data);
       if (error.code === '40001') return fail('Another edit was saved. Refresh and review again.', 409);
